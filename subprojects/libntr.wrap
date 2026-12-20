@@ -1,0 +1,9 @@
+[wrap-git]
+directory = libntr
+url = https://github.com/cybervisi0n/libntr.git
+revision = main
+depth = 1
+clone-recursive = true
+
+[provide]
+dependency_names = NitroSDK

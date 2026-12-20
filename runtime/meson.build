@@ -1,0 +1,26 @@
+project('ntr-recompiled-rom', 'c', 'cpp', default_options: ['c_std=gnu11'])
+
+subproject('libntr', default_options: ['build_target=linux'])
+libntr = dependency('NitroSDK')
+subdir('overlays')
+
+lifted = static_library('ntr_lifted',
+    'ntr_runtime.c',
+    'ntr_arm.c',
+    'ntr_fs.c',
+    'recompiled.c',
+    'arm9_image.c',
+    overlay_sources,
+    dependencies: libntr,
+)
+lifted_dep = declare_dependency(
+    link_with: lifted,
+    dependencies: libntr,
+    include_directories: include_directories('.'),
+)
+meson.override_dependency('ntr-generated', lifted_dep)
+
+executable('ntr-recompiled-rom', 'ntr_main.c',
+    dependencies: lifted_dep,
+    link_language: 'cpp',
+)

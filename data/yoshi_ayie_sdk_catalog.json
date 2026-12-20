@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "signatures": [
+    {
+      "symbol": "CARD_Init",
+      "mode": "arm",
+      "size": 136,
+      "sha256": "919a57d1fe2bbb60ddbe43b93ab4fdeeaeb1dd7a33cd1c5711876ca97f555a32"
+    },
+    {
+      "symbol": "CARDi_ReadRom",
+      "mode": "arm",
+      "size": 312,
+      "sha256": "fa7ee31c55899c993f17ce60bf1a2c97c653224c6129038a8024e2d997e19464"
+    },
+    {
+      "symbol": "DC_FlushAll",
+      "mode": "arm",
+      "size": 44,
+      "sha256": "83e7a4ff71d5657a49bebde62aaf9d8c9129061e5ee3039a9ef208689643ad7c"
+    },
+    {
+      "symbol": "DC_FlushRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "e8fa50c31049b7aafee101613b9a524237847d03709f7b2a6e8a087786455458"
+    },
+    {
+      "symbol": "DC_InvalidateRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "48901f21488a7733a2d5bd5ebf22720782c22fc6b02adb500e923c60c4bd8a20"
+    },
+    {
+      "symbol": "DC_StoreRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "73c490c748591560c32073177db61f3e23b90fb4814786885fd11b1277df2f0b"
+    },
+    {
+      "symbol": "DC_WaitWriteBufferEmpty",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "c27ce0bc897baa92f297f607f9677de717c8702b912841eeb8cfc4a5d7d4a16c"
+    },
+    {
+      "symbol": "FX_Sqrt",
+      "mode": "arm",
+      "size": 92,
+      "sha256": "fbb9f94bc6c35daaca98911bb00fc8e0d0ccef8e9e07ed4362a6ed64069ed006"
+    },
+    {
+      "symbol": "G3X_Init",
+      "mode": "arm",
+      "size": 348,
+      "sha256": "62adc5d5e85f6c482984190f9a0a0d9d892ad17c782dfe54abaa83b53dde1033"
+    },
+    {
+      "symbol": "G3X_InitMtxStack",
+      "mode": "arm",
+      "size": 176,
+      "sha256": "9b1fab238a567df07d7c59e81624fee720f0378d9caed1b8e08f43c5b378cda9"
+    },
+    {
+      "symbol": "G3X_ResetMtxStack",
+      "mode": "arm",
+      "size": 172,
+      "sha256": "cdbb4db6862ac30eeaff98dfd5c51298882b297deb1674ac3e2dde96ffa19fde"
+    },
+    {
+      "symbol": "GXS_SetGraphicsMode",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "e7bd5837d8f5bfadb91f5a89ae138f9d9c89db97e036fa237d0f0d43956d9cd0"
+    },
+    {
+      "symbol": "GX_DispOff",
+      "mode": "arm",
+      "size": 72,
+      "sha256": "2c61d17d0c5b17f7d32340f945ad550e4cfff36ecdfcc228a50e2e4cca736ccf"
+    },
+    {
+      "symbol": "GX_DispOn",
+      "mode": "arm",
+      "size": 76,
+      "sha256": "23840b563d618fdb9c151c22cde42f9eff114c636aeb89d750532086358f8413"
+    },
+    {
+      "symbol": "GX_Init",
+      "mode": "arm",
+      "size": 348,
+      "sha256": "58d168583365d6dcdb8d5a849ce272d401c030f78e034c04f05b1df7e6596ccc"
+    },
+    {
+      "symbol": "GX_SetBankForBG",
+      "mode": "arm",
+      "size": 696,
+      "sha256": "5b1f3c3c22d2ec673220dc13d478019d5fbe0d5506efd19051adaaf0a4370d8b"
+    },
+    {
+      "symbol": "GX_SetBankForLCDC",
+      "mode": "arm",
+      "size": 32,
+      "sha256": "609425dfe1082dda445051ef9587858908d6c5e751006af641a910c126a35724"
+    },
+    {
+      "symbol": "GX_SetBankForOBJ",
+      "mode": "arm",
+      "size": 364,
+      "sha256": "ce2d4b38e104b8dcd2be48f414fcdbfdf4cc6c1495bfefc629e2e7ca2320dab8"
+    },
+    {
+      "symbol": "GX_SetBankForSubBG",
+      "mode": "arm",
+      "size": 172,
+      "sha256": "0fff5553501133a794567edd821f3bcec31f398bea76f5bed16b0d1af899ab90"
+    },
+    {
+      "symbol": "GX_SetBankForSubOBJ",
+      "mode": "arm",
+      "size": 124,
+      "sha256": "60cd5f0f57330c34465e5545f4e9caf7ef6054e64d338eb7c00ce096c7b8ff7f"
+    },
+    {
+      "symbol": "GX_SetBankForTex",
+      "mode": "arm",
+      "size": 516,
+      "sha256": "71ed6540044e651c3c2e2182825b24463c9dbcb74ab891695efa592252fe44eb"
+    },
+    {
+      "symbol": "GX_SetBankForTexPltt",
+      "mode": "arm",
+      "size": 244,
+      "sha256": "a1ae5ee73e1f8e393ef5b9bc54d969e9bd2fd203aa118ae0e51ea2114d9d7e07"
+    },
+    {
+      "symbol": "GX_SetGraphicsMode",
+      "mode": "arm",
+      "size": 116,
+      "sha256": "504d01dff4384ecd02cc5b2939683ba0720748fbb40c7a53c34c801e4bd4c8b7"
+    },
+    {
+      "symbol": "IC_InvalidateRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "ffca60a25c2f00ded333c78f7bd5a9d3af59108f936fdb2c75b675bc8eadf992"
+    },
+    {
+      "symbol": "MI_CpuCopy8",
+      "mode": "arm",
+      "size": 304,
+      "sha256": "9c23b2fac113088842e50833d03da93628c9e0a12066d5136299ea38f1df8c0b"
+    },
+    {
+      "symbol": "MI_CpuFill8",
+      "mode": "arm",
+      "size": 148,
+      "sha256": "c88796aaf6fcd87ae6cbd3d7000128d6e4035339a3b826a851053a0ba02d07a8"
+    },
+    {
+      "symbol": "MIi_CpuClear16",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "d2d14fd6d81c53ad277449040bee12a49b3865b82e204ddf1788ba2d8b785bc7"
+    },
+    {
+      "symbol": "MIi_CpuClearFast",
+      "mode": "arm",
+      "size": 76,
+      "sha256": "78d9fa528b10650a11d403d7be899508367353e15fa6b5fb691566cf9b9e2f71"
+    },
+    {
+      "symbol": "MIi_CpuCopy16",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "b13a643d9bdfb04665304652c4e2d7e061e91b77f7832e6f3e9f50e62e37bda8"
+    },
+    {
+      "symbol": "MIi_CpuCopy32",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "11b33393cb66eec6392d208c96cdea91fc66ad9d1ea9b3ad8d32a727d66489b8"
+    },
+    {
+      "symbol": "MIi_CpuCopyFast",
+      "mode": "arm",
+      "size": 56,
+      "sha256": "03dedb056d93e4d67f696cbce2aa102d149753258cf8d227ad819003781b5a3d"
+    },
+    {
+      "symbol": "OS_DisableInterrupts",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "a8cdb747f9936730571b220bb9570615892665b120713ffc59b1cb2d7dee76ff"
+    },
+    {
+      "symbol": "OS_DisableInterrupts_IrqAndFiq",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "a28a74d99483b6248b1f1a2ab98c2761d430292a639b4809dbd943f8933db59b"
+    },
+    {
+      "symbol": "OS_DisableIrqMask",
+      "mode": "arm",
+      "size": 72,
+      "sha256": "e3be98c0ac431f34881385ff02c367291b4315976f12208f55185eda4444f8bb"
+    },
+    {
+      "symbol": "OS_EnableInterrupts",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "7c5724bfdbcfb52c6253bb57b74c12bf1e98e4526cb4ecdb0fade4c9e10dbfa2"
+    },
+    {
+      "symbol": "OS_EnableIrqMask",
+      "mode": "arm",
+      "size": 56,
+      "sha256": "c53f7ebc8db6bb2d731c84cc5830d282f80c879b0b0dfebef14e356be95aecbc"
+    },
+    {
+      "symbol": "OS_GetConsoleType",
+      "mode": "arm",
+      "size": 120,
+      "sha256": "0bb7877bbe12eb1cd8f0af88b6d9fa0491cde0d55efca62817af65035369af1e"
+    },
+    {
+      "symbol": "OS_GetProcMode",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "0528e878357410ab14fe859cfd2b9c50d32a6916d00f23c08e44f3882139c53a"
+    },
+    {
+      "symbol": "OS_GetTick",
+      "mode": "arm",
+      "size": 176,
+      "sha256": "83b673f9b3e1f7f92ca5a1ab3ad815282d60f47579cbc39672d6151f52d97351"
+    },
+    {
+      "symbol": "OS_Init",
+      "mode": "arm",
+      "size": 76,
+      "sha256": "98084c75ef8384e12b7d91cb30e37fe03f303c919796e79023bd5d15652606ae"
+    },
+    {
+      "symbol": "OS_InitIrqTable",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "6c84bea1badd02ce53fa7867e3a3a20eae62b27e41378c99c0fb2d18f8d8f43d"
+    },
+    {
+      "symbol": "OS_InitTick",
+      "mode": "arm",
+      "size": 156,
+      "sha256": "10b6a810dcc44e40f5a248bf1d72ae7576adcf4c6b8475d38d3defc52d04a557"
+    },
+    {
+      "symbol": "OS_ResetRequestIrqMask",
+      "mode": "arm",
+      "size": 52,
+      "sha256": "98eb40a572e692c716af3df987f214be6a31d8a3629ade2ef67d73134ccd14bd"
+    },
+    {
+      "symbol": "OS_RestoreInterrupts",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "46b5111b6fad094dfff177dca974d33b477cb72772ecfe95b74b1c7f656bc4fd"
+    },
+    {
+      "symbol": "OS_RestoreInterrupts_IrqAndFiq",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "1af689f0cb6ad8ac8c2e194779405f35aa692853028b83859dd018f50008f229"
+    },
+    {
+      "symbol": "OS_SetIrqMask",
+      "mode": "arm",
+      "size": 52,
+      "sha256": "53b7ed17645a12a74f6f4b88b0698c7827a085eedddb66341f5ef2f43901eb5b"
+    },
+    {
+      "symbol": "RTC_GetDate",
+      "mode": "arm",
+      "size": 68,
+      "sha256": "eb539028924b799190d42096c96e7aee3b0823576ae0056c1c7dc4bae38a38fd"
+    },
+    {
+      "symbol": "RTC_GetDateTime",
+      "mode": "arm",
+      "size": 68,
+      "sha256": "c4ff9ed63ac584bd3987e844a1771ed8b4fd6f037cf6a2a9450210736fdcdc60"
+    },
+    {
+      "symbol": "RTC_Init",
+      "mode": "arm",
+      "size": 136,
+      "sha256": "998e380379759a4e0d5fd7545275ab96b7ce60d988d472ca632ac3aff79e2ec4"
+    },
+    {
+      "symbol": "TP_Init",
+      "mode": "arm",
+      "size": 144,
+      "sha256": "34c4a2e873ca903624e7c6f52f6c0efc788bf15d69707c16aba7fee4d546105d"
+    }
+  ]
+}

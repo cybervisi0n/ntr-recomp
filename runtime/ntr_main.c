@@ -1,0 +1,236 @@
+#include "ntr_runtime.h"
+#include <nitro/types.h>
+#include <nitro/hw/X86/mmap_global.h>
+#include <nitro/hw/X86/mmap_main.h>
+#include <nitro/hw/X86/mmap_shared.h>
+#include <nitro/hw/X86/ioreg_G2.h>
+#include <nitro/hw/X86/ioreg_G2S.h>
+#include <nitro/hw/X86/ioreg_G3.h>
+#include <nitro/hw/X86/ioreg_G3X.h>
+#include <nitro/hw/X86/ioreg_GX.h>
+#include <nitro/hw/X86/ioreg_GXS.h>
+#include <nitro/hw/X86/ioreg_OS.h>
+#include <nitro/hw/X86/ioreg_PAD.h>
+#include <nitro/os/common/interrupt.h>
+#include <nitro/gx/g3imm.h>
+#include <simulator/drawmsg.h>
+#include <simulator/sim.h>
+
+extern TPData s_tpData;
+
+static uint8_t *map_memory(uint32_t address, size_t size)
+{
+    static const struct {
+        uint32_t base, size;
+        volatile void *host;
+    } regions[] = {
+#define REGION(base, object) {base, sizeof(object), &(object)}
+#define REGISTER(name, object) REGION(0x04000000u + REG_##name##_OFFSET, object)
+#define DISPLAY_PAIR(name) REGISTER(name, s_reg_G2_##name), REGISTER(DB_##name, s_reg_G2S_DB_##name)
+        REGISTER(DISPCNT, s_reg_GX_DISPCNT),
+        REGISTER(DISPSTAT, s_reg_GX_DISPSTAT),
+        REGISTER(VCOUNT, s_reg_GX_VCOUNT),
+        REGISTER(DB_DISPCNT, s_reg_GXS_DB_DISPCNT),
+        DISPLAY_PAIR(BG0CNT),
+        DISPLAY_PAIR(BG1CNT),
+        DISPLAY_PAIR(BG2CNT),
+        DISPLAY_PAIR(BG3CNT),
+        DISPLAY_PAIR(BG0OFS),
+        DISPLAY_PAIR(BG1OFS),
+        DISPLAY_PAIR(BG2OFS),
+        DISPLAY_PAIR(BG3OFS),
+        DISPLAY_PAIR(BG2PA),
+        DISPLAY_PAIR(BG2PB),
+        DISPLAY_PAIR(BG2PC),
+        DISPLAY_PAIR(BG2PD),
+        DISPLAY_PAIR(BG2X),
+        DISPLAY_PAIR(BG2Y),
+        DISPLAY_PAIR(BG3PA),
+        DISPLAY_PAIR(BG3PB),
+        DISPLAY_PAIR(BG3PC),
+        DISPLAY_PAIR(BG3PD),
+        DISPLAY_PAIR(BG3X),
+        DISPLAY_PAIR(BG3Y),
+        DISPLAY_PAIR(WIN0H),
+        DISPLAY_PAIR(WIN1H),
+        DISPLAY_PAIR(WIN0V),
+        DISPLAY_PAIR(WIN1V),
+        DISPLAY_PAIR(WININ),
+        DISPLAY_PAIR(WINOUT),
+        DISPLAY_PAIR(MOSAIC),
+        DISPLAY_PAIR(BLDCNT),
+        DISPLAY_PAIR(BLDALPHA),
+        DISPLAY_PAIR(BLDY),
+        REGISTER(MASTER_BRIGHT, s_reg_GX_MASTER_BRIGHT),
+        REGISTER(DB_MASTER_BRIGHT, s_reg_GXS_DB_MASTER_BRIGHT),
+        REGISTER(POWCNT, s_reg_GX_POWCNT),
+        REGISTER(VRAMCNT_A, s_reg_GX_VRAMCNT_A),
+        REGISTER(VRAMCNT_B, s_reg_GX_VRAMCNT_B),
+        REGISTER(VRAMCNT_C, s_reg_GX_VRAMCNT_C),
+        REGISTER(VRAMCNT_D, s_reg_GX_VRAMCNT_D),
+        REGISTER(VRAMCNT_E, s_reg_GX_VRAMCNT_E),
+        REGISTER(VRAMCNT_F, s_reg_GX_VRAMCNT_F),
+        REGISTER(VRAMCNT_G, s_reg_GX_VRAMCNT_G),
+        REGISTER(VRAMCNT_WRAM, s_reg_GX_VRAMCNT_WRAM),
+        REGISTER(VRAMCNT_H, s_reg_GX_VRAMCNT_H),
+        REGISTER(VRAMCNT_I, s_reg_GX_VRAMCNT_I),
+        REGISTER(DISP3DCNT, s_reg_G3X_DISP3DCNT),
+        REGISTER(ALPHA_TEST_REF, s_reg_G3X_ALPHA_TEST_REF),
+        REGISTER(CLEAR_COLOR, s_reg_G3X_CLEAR_COLOR),
+        REGISTER(CLEAR_DEPTH, s_reg_G3X_CLEAR_DEPTH),
+        REGISTER(CLRIMAGE_OFFSET, s_reg_G3X_CLRIMAGE_OFFSET),
+        REGISTER(FOG_COLOR, s_reg_G3X_FOG_COLOR),
+        REGISTER(FOG_OFFSET, s_reg_G3X_FOG_OFFSET),
+        REGISTER(GXSTAT, s_reg_G3X_GXSTAT),
+        REGISTER(DISP_1DOT_DEPTH, s_reg_G3X_DISP_1DOT_DEPTH),
+        REGISTER(IME, s_reg_OS_IME),
+        REGISTER(IE, s_reg_OS_IE),
+        REGISTER(IF, s_reg_OS_IF),
+        REGISTER(KEYINPUT, s_reg_PAD_KEYINPUT),
+        REGISTER(KEYCNT, s_reg_PAD_KEYCNT),
+        REGISTER(SWAP_BUFFERS, s_reg_G3_SWAP_BUFFERS),
+        REGION(0x05000000u, s_HW_BG_PLTT),
+        REGION(0x05000200u, s_HW_OBJ_PLTT),
+        REGION(0x05000400u, s_HW_DB_BG_PLTT),
+        REGION(0x05000600u, s_HW_DB_OBJ_PLTT),
+        REGION(0x06000000u, s_HW_BG_VRAM),
+        REGION(0x06200000u, s_HW_DB_BG_VRAM),
+        REGION(0x06400000u, s_HW_OBJ_VRAM),
+        REGION(0x06600000u, s_HW_DB_OBJ_VRAM),
+        REGION(0x06800000u, s_HW_LCDC_VRAM),
+        REGION(0x07000000u, s_HW_OAM),
+        REGION(0x07000400u, s_HW_DB_OAM),
+#undef REGISTER
+#undef DISPLAY_PAIR
+#undef REGION
+    };
+    if (address >= 0x027ff000u && address < 0x02800000u && size <= 0x02800000u - address)
+        return (uint8_t *)HW_MAIN_MEM_SHARED + (address - 0x027ff000u);
+    for (size_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {
+        if (address < regions[i].base)
+            continue;
+        uint32_t offset = address - regions[i].base;
+        if (offset < regions[i].size && size <= regions[i].size - offset)
+            return (uint8_t *)regions[i].host + offset;
+    }
+    return NULL;
+}
+
+static void wait_interrupt(unsigned clear, uint32_t mask)
+{
+    const unsigned bank_mode = 0x87;
+    const unsigned extended_palette = 0x84;
+    if ((s_reg_GX_VRAMCNT_E & bank_mode) == extended_palette) {
+        s_SIM_GXBgExtPltt = GX_VRAM_BGEXTPLTT_0123_E;
+    } else {
+        unsigned banks = 0;
+        if ((s_reg_GX_VRAMCNT_F & bank_mode) == extended_palette)
+            banks |= GX_VRAM_F;
+        if ((s_reg_GX_VRAMCNT_G & bank_mode) == extended_palette)
+            banks |= GX_VRAM_G;
+        s_SIM_GXBgExtPltt = (GXVRamBGExtPltt)banks;
+    }
+    s_SIM_GXSubBgExtPltt = (s_reg_GX_VRAMCNT_H & bank_mode) == 0x82
+        ? GX_VRAM_SUB_BGEXTPLTT_0123_H : GX_VRAM_SUB_BGEXTPLTT_NONE;
+    OS_WaitIrq(clear != 0, mask);
+    if (mask & OS_IE_V_BLANK) {
+        /* The guest PXI touch callback samples this shared ARM7 result. */
+        uint8_t *sample = map_memory(0x027fffaau, 4);
+        const uint32_t raw = (s_tpData.x & 0xfffu) | ((s_tpData.y & 0xfffu) << 12) |
+            ((s_tpData.touch & 1u) << 24) | ((s_tpData.validity & 3u) << 25);
+        for (unsigned i = 0; i < 4; ++i)
+            sample[i] = (uint8_t)(raw >> (8 * i));
+    }
+}
+
+static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
+{
+    draw_msg_t command = {0};
+    switch (op) {
+    case G3OP_SWAP_BUFFERS:
+        G3_SwapBuffers(p[0] & 1, (p[0] >> 1) & 1);
+        return;
+    case G3OP_VTX_16:
+        G3_Vtx((int16_t)p[0], (int16_t)(p[0] >> 16), (int16_t)p[1]);
+        return;
+    case G3OP_VTX_XY:
+        G3_VtxXY((int16_t)p[0], (int16_t)(p[0] >> 16));
+        return;
+    case G3OP_VTX_XZ:
+        G3_VtxXZ((int16_t)p[0], (int16_t)(p[0] >> 16));
+        return;
+    case G3OP_VTX_YZ:
+        G3_VtxYZ((int16_t)p[0], (int16_t)(p[0] >> 16));
+        return;
+    case G3OP_BOX_TEST:
+        command.type = DRAW_CMD_G3_BOXTEST;
+        command.data.boxtest = (boxtest_s_t){
+            (int16_t)p[0], (int16_t)(p[0] >> 16), (int16_t)p[1],
+            (int16_t)(p[1] >> 16), (int16_t)p[2], (int16_t)(p[2] >> 16)
+        };
+        break;
+    default:
+        command.type = words ? DRAW_CMD_G3_DIRECT1 : DRAW_CMD_G3_DIRECT0;
+        command.data.numsU64[0] = op;
+        for (unsigned i = 0; i < words; ++i)
+            command.data.numsS64[i + 1] = (int32_t)p[i];
+        break;
+    }
+    SIM_HandleG3Command(&command);
+}
+
+static unsigned write_io(uint32_t address, unsigned width, uint32_t value)
+{
+    static const uint8_t parameters[0x73] = {
+        [0x10] = 1, [0x12] = 1, [0x13] = 1, [0x14] = 1,
+        [0x16] = 16, [0x17] = 12, [0x18] = 16, [0x19] = 12, [0x1a] = 9,
+        [0x1b] = 3, [0x1c] = 3, [0x20] = 1, [0x21] = 1, [0x22] = 1,
+        [0x23] = 2, [0x24] = 1, [0x25] = 1, [0x26] = 1, [0x27] = 1,
+        [0x28] = 1, [0x29] = 1, [0x2a] = 1, [0x2b] = 1,
+        [0x30] = 1, [0x31] = 1, [0x32] = 1, [0x33] = 1, [0x34] = 32,
+        [0x40] = 1, [0x50] = 1, [0x60] = 1, [0x70] = 3, [0x71] = 2, [0x72] = 1,
+    };
+    static uint32_t packed, packed_params[32], direct_params[32];
+    static unsigned packed_left, packed_count, direct_op, direct_count;
+    if (width != 4)
+        return 0;
+    if (address >= 0x04000400u && address < 0x04000440u) {
+        if (!packed_left) {
+            packed = value;
+            packed_left = 4;
+        } else {
+            packed_params[packed_count++] = value;
+        }
+        while (packed_left) {
+            const unsigned op = packed & 255;
+            const unsigned count = op < sizeof(parameters) ? parameters[op] : 0;
+            if (packed_count < count)
+                break;
+            if (op)
+                geometry_command(op, packed_params, count);
+            packed_count = 0;
+            packed >>= 8;
+            --packed_left;
+        }
+        return 1;
+    }
+    if (address >= 0x04000440u && address <= 0x040005c8u) {
+        const unsigned op = (address - 0x04000400u) / 4;
+        if (op != direct_op) {
+            direct_op = op;
+            direct_count = 0;
+        }
+        direct_params[direct_count++] = value;
+        if (direct_count >= parameters[op]) {
+            geometry_command(op, direct_params, parameters[op]);
+            direct_count = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+void NitroMain(void)
+{
+    (void)ntr_run_host_io((uint8_t *)HW_MAIN_MEM, map_memory, wait_interrupt, write_io);
+}

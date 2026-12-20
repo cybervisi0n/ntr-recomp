@@ -1,0 +1,294 @@
+{
+  "version": 1,
+  "signatures": [
+    {
+      "symbol": "OS_WaitIrq",
+      "mode": "arm",
+      "size": 116,
+      "sha256": "9a7b8ed4c8059d5f1f8c19aa3fb6fce309329dd670aa42c62866ec5408df8040"
+    },
+    {
+      "symbol": "OS_SetIrqMask",
+      "mode": "arm",
+      "size": 44,
+      "sha256": "e70ea98734f8b77ca83fedbaba49295c8d339b294f3d4fb73ddd5fb1ef34c9b0"
+    },
+    {
+      "symbol": "OS_EnableIrqMask",
+      "mode": "arm",
+      "size": 48,
+      "sha256": "078359c0ed97180b911ccc1f642baad886192ae0f7f6d434d67b5577f37c54f2"
+    },
+    {
+      "symbol": "OS_DisableIrqMask",
+      "mode": "arm",
+      "size": 48,
+      "sha256": "cde3754d82dea81a54a7e96112d2b931d6c9e1206a8b8a2fdebf604cdbbeea7e"
+    },
+    {
+      "symbol": "OS_ResetRequestIrqMask",
+      "mode": "arm",
+      "size": 44,
+      "sha256": "003cb59c611f9e3abd812bdba980b2b313e1e4fcf7d203da4f10f02aa0c9d6a7"
+    },
+    {
+      "symbol": "OS_Init",
+      "mode": "arm",
+      "size": 72,
+      "sha256": "105f015404f36abb5448e36e6679f5a45e52c3e62b726031996c55c9d4baa71e"
+    },
+    {
+      "symbol": "OS_InitTick",
+      "mode": "arm",
+      "size": 120,
+      "sha256": "e42870fa5d27d1e3d4b52a8170195c058e594e985ccf1103eb136d252cdf420e"
+    },
+    {
+      "symbol": "OS_IsTickAvailable",
+      "mode": "arm",
+      "size": 16,
+      "sha256": "1bd8dc3a23411b74f6e8c0c3cc6fe820d64d76f72e0585c9cad6dd3182d0e2e3"
+    },
+    {
+      "symbol": "OS_GetTick",
+      "mode": "arm",
+      "size": 160,
+      "sha256": "3283ebcad6b75659c8a7e8471e515f8583f1fd8f150f3a16ef0d7e3d702cadf9"
+    },
+    {
+      "symbol": "OS_GetTickLo",
+      "mode": "arm",
+      "size": 16,
+      "sha256": "e84f50b84135f799ecc7d5ba53a658df8831800af2e85b3177f7fb81ecdbb8ca"
+    },
+    {
+      "symbol": "MI_Init",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "765d63d79599fa3fec3fe5573d3afcf295423e06e21ff44c9c6ec39264f67c16"
+    },
+    {
+      "symbol": "FX_Atan2Idx",
+      "mode": "arm",
+      "size": 424,
+      "sha256": "14b83cdb51c55de6af3203802575690894bcabf8d289bbb5df13542fb2cd6b7e"
+    },
+    {
+      "symbol": "FX_AcosIdx",
+      "mode": "arm",
+      "size": 128,
+      "sha256": "b0f70db74efcd3d69280cfdeeb71a169fdef76e627aa4f80d744ecdfed6d092a"
+    },
+    {
+      "symbol": "OS_InitIrqTable",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "9dde576a01fa1362c4e5ea315e69a233f6ce393c1379aade63cbe56907939c31"
+    },
+    {
+      "symbol": "OS_GetConsoleType",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "245be268609b10bfd3843d80a21032c7855b468dbb81fcd621d3085cad122f8c"
+    },
+    {
+      "symbol": "DC_InvalidateAll",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "87350088fc719c962c49919a6028cbdc10b61366d416c37fcabfd86f05a3341f"
+    },
+    {
+      "symbol": "DC_StoreAll",
+      "mode": "arm",
+      "size": 44,
+      "sha256": "982e7f61332a95eacb9182a4e7b554a7d652a4fa704ed02157320885035f3f22"
+    },
+    {
+      "symbol": "DC_FlushAll",
+      "mode": "arm",
+      "size": 52,
+      "sha256": "b630a9f2607ee24a57aee9567fc0bd28e7639a47c11c81fcbd50c73829e309f9"
+    },
+    {
+      "symbol": "DC_InvalidateRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "48901f21488a7733a2d5bd5ebf22720782c22fc6b02adb500e923c60c4bd8a20"
+    },
+    {
+      "symbol": "DC_StoreRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "73c490c748591560c32073177db61f3e23b90fb4814786885fd11b1277df2f0b"
+    },
+    {
+      "symbol": "DC_FlushRange",
+      "mode": "arm",
+      "size": 36,
+      "sha256": "afafd34da03d3444cf60b68f45b2e6eab2e36b9a31a7dde8bf3d12187467e843"
+    },
+    {
+      "symbol": "DC_WaitWriteBufferEmpty",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "c27ce0bc897baa92f297f607f9677de717c8702b912841eeb8cfc4a5d7d4a16c"
+    },
+    {
+      "symbol": "IC_InvalidateAll",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "1b9b31e8b186194b339e53e686f9c6caf9dffc7cfaed0250cb22939a495ff93e"
+    },
+    {
+      "symbol": "IC_InvalidateRange",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "ffca60a25c2f00ded333c78f7bd5a9d3af59108f936fdb2c75b675bc8eadf992"
+    },
+    {
+      "symbol": "OS_EnableInterrupts",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "7c5724bfdbcfb52c6253bb57b74c12bf1e98e4526cb4ecdb0fade4c9e10dbfa2"
+    },
+    {
+      "symbol": "OS_DisableInterrupts",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "a8cdb747f9936730571b220bb9570615892665b120713ffc59b1cb2d7dee76ff"
+    },
+    {
+      "symbol": "OS_RestoreInterrupts",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "46b5111b6fad094dfff177dca974d33b477cb72772ecfe95b74b1c7f656bc4fd"
+    },
+    {
+      "symbol": "OS_DisableInterrupts_IrqAndFiq",
+      "mode": "arm",
+      "size": 20,
+      "sha256": "a28a74d99483b6248b1f1a2ab98c2761d430292a639b4809dbd943f8933db59b"
+    },
+    {
+      "symbol": "OS_RestoreInterrupts_IrqAndFiq",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "1af689f0cb6ad8ac8c2e194779405f35aa692853028b83859dd018f50008f229"
+    },
+    {
+      "symbol": "OS_GetCpsrIrq",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "9c3668b7089a9adbfd85879f1c4689241aea4f8bd7af68fb26cdf12657eda6ee"
+    },
+    {
+      "symbol": "OS_GetProcMode",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "0528e878357410ab14fe859cfd2b9c50d32a6916d00f23c08e44f3882139c53a"
+    },
+    {
+      "symbol": "FX_Atan2",
+      "mode": "arm",
+      "size": 440,
+      "sha256": "5dec5c059e17baa2a3d7f50d116862eef73ad033ee01ae99cf672cc3a6436c2d"
+    },
+    {
+      "symbol": "GX_Init",
+      "mode": "arm",
+      "size": 332,
+      "sha256": "101b7af27bdf7ccd08a231c1a59f57c559da104dd558645863f3a2d24f5ec610"
+    },
+    {
+      "symbol": "GX_DispOff",
+      "mode": "arm",
+      "size": 60,
+      "sha256": "e71d54790c438851f87b90f95c91492238faac6aa52a4d12ec12a26e0bdb6ab7"
+    },
+    {
+      "symbol": "GX_SetGraphicsMode",
+      "mode": "arm",
+      "size": 104,
+      "sha256": "c9d4901647d446e9dc9b86f52ad6c0052a33c4570833f7dbc8540e523aca68ad"
+    },
+    {
+      "symbol": "GXS_SetGraphicsMode",
+      "mode": "arm",
+      "size": 28,
+      "sha256": "e7bd5837d8f5bfadb91f5a89ae138f9d9c89db97e036fa237d0f0d43956d9cd0"
+    },
+    {
+      "symbol": "FS_InitFile",
+      "mode": "arm",
+      "size": 40,
+      "sha256": "131f15b7db06da746cb03744ffda8f5453b1c6c2fbdf8f0dacab41326e10421f"
+    },
+    {
+      "symbol": "FS_OpenFile",
+      "mode": "arm",
+      "size": 72,
+      "sha256": "844c19c244efe83b1be9dd83f73da60917d201793d237d72cf0a429ca9158a2d"
+    },
+    {
+      "symbol": "FS_CloseFile",
+      "mode": "arm",
+      "size": 60,
+      "sha256": "586363903833fc2366f21761acac6938077ebf87d71daef90d602aa27c36d686"
+    },
+    {
+      "symbol": "FS_WaitAsync",
+      "mode": "arm",
+      "size": 192,
+      "sha256": "ec265aaf6b67ac0abb43ebc9c6b12106a715973cdf0add447438ae89ef183a18"
+    },
+    {
+      "symbol": "FS_CancelFile",
+      "mode": "arm",
+      "size": 72,
+      "sha256": "4d25140e68f4fd49eee8c51d2e62c9874877fc759fc59662b576f12f86816310"
+    },
+    {
+      "symbol": "FS_ReadFileAsync",
+      "mode": "arm",
+      "size": 16,
+      "sha256": "6aa88615c5de339ccd59e50048e037e2be0a4d8e7d872885eb85229def24504a"
+    },
+    {
+      "symbol": "FS_ReadFile",
+      "mode": "arm",
+      "size": 16,
+      "sha256": "95e08a55362233d7f5f18e954f03f268f904030d79466fb3b881e3180c6cf06e"
+    },
+    {
+      "symbol": "FS_SeekFile",
+      "mode": "arm",
+      "size": 108,
+      "sha256": "99e8a8db572238f5c2aa23d35ddfe505843277a0623dedfe207c2d5872236747"
+    },
+    {
+      "symbol": "FS_TryLoadTable",
+      "mode": "arm",
+      "size": 32,
+      "sha256": "7c7ff42ceb7c669b791644f88f04b619b19abca0c28451e2d8a17466f20d99db"
+    },
+    {
+      "symbol": "CARD_WaitRomAsync",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "e5921123e5776bc7f21b8a1d8a36799eaf8002a71e46f3a47d11b1f7898cf342"
+    },
+    {
+      "symbol": "CARD_TryWaitRomAsync",
+      "mode": "arm",
+      "size": 12,
+      "sha256": "318a99c200addd76f23f0a8f3bcf57da0d87c8b3ae2cd3f9cabda2ce0051bc41"
+    },
+    {
+      "symbol": "CARDi_ReadRom",
+      "mode": "arm",
+      "size": 248,
+      "sha256": "f966699bf4b6d38eb30b51da47783e1072124447ca4962ece0e324f9495a2ee1"
+    }
+  ],
+  "source": "NitroSDK functions in YKGP, labeled by the khdays-decomp ARM9 symbol map"
+}
