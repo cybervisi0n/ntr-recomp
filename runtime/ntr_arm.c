@@ -123,6 +123,13 @@ static bool execute(NtrState *s, uint32_t word)
         s->r[rd] = ntr_clz(s->r[rm]);
         return true;
     }
+    if ((word & 0x0ff0f090) == 0x01600080) { /* SMULxy */
+        const unsigned rs = (word >> 8) & 15;
+        if (rn == 15 || rm == 15 || rs == 15)
+            return false;
+        s->r[rn] = ntr_smul_halfwords(s->r[rm], s->r[rs], (word >> 5) & 3);
+        return true;
+    }
     if ((word & 0x0f8000f0) == 0x00800090) {
         const unsigned rs = (word >> 8) & 15;
         if (rd == 15 || rn == 15 || rs == 15 || rm == 15 || rd == rn)

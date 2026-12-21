@@ -287,6 +287,8 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
                        "                       .pc = {}u, .cpsr_control = 0x1f, .main_step = arm9_step }};\n"
                        "    state.r[13] = {}u;\n    state.r[14] = NTR_RETURN;\n",
                        address(entry), address(options.stack));
+    if (options.legacy_card_backup)
+        out << "    NtrCardBackup card_backup = {0};\n";
     if (!overlays.empty())
         out << "    uint8_t active[sizeof(overlays) / sizeof(overlays[0])] = {0};\n"
                "    state.overlays = overlays;\n    state.overlay_state = active;\n"
@@ -347,8 +349,10 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "            memcpy(header, ntr_rom_header, sizeof(ntr_rom_header));\n"
            "        if (wait_interrupt && map_memory(0x027fff8cu, 4)) {\n"
            "            state.pxi = &pxi;\n"
-           "            ntr_store(&state, 0x027fff8cu, 4, 0x03c0u);\n"
-           "        }\n"
+           "            ntr_store(&state, 0x027fff8cu, 4, 0x03c0u);\n";
+    if (options.legacy_card_backup)
+        out << "            ntr_init_legacy_card(&state, &card_backup);\n";
+    out << "        }\n"
            "    }\n";
     if (dtcm_windows.size() == 1 && layout.irq_entry)
         out << std::format("    ntr_store(&state, state.irq_vector, 4, {}u);\n", address(*layout.irq_entry));

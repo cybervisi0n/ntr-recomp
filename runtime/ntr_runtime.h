@@ -58,13 +58,22 @@ typedef struct {
 } NtrDma;
 
 typedef struct {
+    uint8_t bytes[512];
+    uint32_t command;
+    unsigned awaiting_command_address;
+    unsigned identified;
+} NtrCardBackup;
+
+typedef struct {
+    NtrCardBackup *card_backup;
     uint32_t sound_work;
     uint16_t fifo_control;
     uint16_t sync;
     unsigned peer_sync;
     uint32_t reply;
-    unsigned touch_command;
-    unsigned touch_auto;
+    unsigned touch_request;
+    unsigned touch_frequency;
+    unsigned touch_samples_pending;
     uint16_t mic_packet[7];
     unsigned power_command, power_argument;
     uint8_t power_registers[5];
@@ -114,6 +123,7 @@ void ntr_alu(NtrState *s, unsigned op, unsigned rd, uint32_t a, uint32_t b,
              unsigned flags, unsigned thumb);
 void ntr_mul(NtrState *s, unsigned rd, uint32_t a, uint32_t b, uint32_t acc,
              unsigned flags);
+uint32_t ntr_smul_halfwords(uint32_t a, uint32_t b, unsigned halves);
 void ntr_mull(NtrState *s, unsigned lo, unsigned hi, uint32_t a, uint32_t b,
               unsigned flags);
 unsigned ntr_clz(uint32_t value);
@@ -121,6 +131,7 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
 void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value);
 void ntr_multiple(NtrState *s, unsigned base, unsigned mask, unsigned flags);
 void ntr_execute(NtrState *s);
+void ntr_init_legacy_card(NtrState *s, NtrCardBackup *backup);
 unsigned ntr_arm_guard(NtrState *s, uint32_t expected);
 void ntr_thumb_guard(NtrState *s, uint32_t expected, unsigned size);
 void ntr_untranslated(NtrState *s, uint32_t base, uint32_t size);

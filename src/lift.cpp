@@ -137,6 +137,13 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
             return {};
         return ins({std::format("{} = ntr_clz({});", reg(rd), reg(rm))});
     }
+    if ((word & 0x0ff0f090) == 0x01600080) { // SMULxy
+        const unsigned rs = (word >> 8) & 15;
+        if (rn == 15 || rm == 15 || rs == 15)
+            return {};
+        return ins({std::format("{} = ntr_smul_halfwords({}, {}, {});",
+                                reg(rn), reg(rm), reg(rs), (word >> 5) & 3)});
+    }
     if ((word & 0x0f8000f0) == 0x00800090) {
         const unsigned rs = (word >> 8) & 15;
         if (rd == 15 || rn == 15 || rs == 15 || rm == 15 || rd == rn)

@@ -108,6 +108,7 @@ struct Options {
     std::vector<uint32_t> startup_calls;
     std::vector<FunctionSymbol> symbols;
     bool strict = false;
+    bool legacy_card_backup = false;
 };
 void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& overlays,
               const Arm9Layout& layout, const Catalog& catalog, const Options& options,

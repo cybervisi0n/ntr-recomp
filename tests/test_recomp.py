@@ -369,6 +369,20 @@ class RecompTest(unittest.TestCase):
         command(self.rom, "-o", output, "--strict")
         self.run_native(output, "return x;", 22)
 
+    def test_signed_halfword_multiply_in_lifted_and_live_arm(self):
+        image = words(
+            0xe59f001c, 0xe59f101c, 0xe16201a0,  # SMULTB r2, r0, r1
+            0xe28fc018, 0xe1a0300e, 0xe12fff3c,  # Indirect call to the live instruction.
+            0xe0820000, 0xe280001d, 0xe12fff13,
+            0xfffd1234, 0x80000004,
+            0xe16001a0, 0xe12fff1e,  # SMULTB r0, r0, r1
+        )
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        self.assertNotIn("case 0x0200002cu:", (output / "recompiled.c").read_text())
+        self.run_native(output, "return x;", 5)  # Both multiplies produce -12.
+
     def test_computed_thumb_call_decompresses_run_length_data(self):
         image = words(
             0xe92d4000, 0xe59f0014, 0xe59f1014, 0xe59f2014,
@@ -380,6 +394,55 @@ class RecompTest(unittest.TestCase):
         output = self.directory / "native"
         command(self.rom, "-o", output, "--strict")
         self.run_native(output, "return x;", 123)
+
+    def test_touch_fifo_delivers_requested_samples_per_frame(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "touch.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static void wait_interrupt(unsigned clear, uint32_t mask)
+{
+    (void)clear;
+    assert(mask == 1);
+}
+
+int main(void)
+{
+    const uint32_t control = 0x04000184u, send = 0x04000188u, receive = 0x04100000u;
+    const uint32_t start = 1u << 25, end = 1u << 24, tag = 6;
+    NtrPxi pxi = {0};
+    NtrState s = {.pxi = &pxi, .wait_interrupt = wait_interrupt};
+    ntr_store(&s, control, 2, 0x8400);
+    ntr_store(&s, send, 4, ((start | 0x0103u) << 6) | tag);
+    ntr_wait_irq(&s, 0, 1);
+    assert(ntr_load(&s, control, 2, 0) & 0x0100u);
+
+    ntr_store(&s, send, 4, ((end | 0x1000au) << 6) | tag);
+    ntr_wait_irq(&s, 0, 1);
+    assert(ntr_load(&s, receive, 4, 0) == (((end | 0x8100u) << 6) | tag));
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(!(ntr_load(&s, control, 2, 0) & 0x0100u));
+        assert(ntr_load(&s, receive, 4, 0) == ((0x1000u << 6) | tag));
+    }
+    assert(ntr_load(&s, control, 2, 0) & 0x0100u);
+
+    ntr_wait_irq(&s, 0, 1);
+    ntr_store(&s, send, 4, ((start | end | 0x0200u) << 6) | tag);
+    assert(ntr_load(&s, receive, 4, 0) == (((end | 0x8200u) << 6) | tag));
+    ntr_wait_irq(&s, 0, 1);
+    assert(ntr_load(&s, control, 2, 0) & 0x0100u);
+    return 0;
+}
+""")
+        binary = self.directory / ("touch.exe" if os.name == "nt" else "touch")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
 
     def test_computed_arm_target_reaches_math_registers(self):
         image = words(0xe59f0000, 0xe12fff10, RAM_BASE + 12,

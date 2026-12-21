@@ -9,14 +9,14 @@
 #include <nitro/hw/X86/ioreg_G3X.h>
 #include <nitro/hw/X86/ioreg_GX.h>
 #include <nitro/hw/X86/ioreg_GXS.h>
+#include <nitro/hw/X86/ioreg_MI.h>
 #include <nitro/hw/X86/ioreg_OS.h>
 #include <nitro/hw/X86/ioreg_PAD.h>
 #include <nitro/os/common/interrupt.h>
 #include <nitro/gx/g3imm.h>
+#include <nitro/spi/ARM9/tp.h>
 #include <simulator/drawmsg.h>
 #include <simulator/sim.h>
-
-extern TPData s_tpData;
 
 static uint8_t *map_memory(uint32_t address, size_t size)
 {
@@ -83,6 +83,7 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         REGISTER(FOG_OFFSET, s_reg_G3X_FOG_OFFSET),
         REGISTER(GXSTAT, s_reg_G3X_GXSTAT),
         REGISTER(DISP_1DOT_DEPTH, s_reg_G3X_DISP_1DOT_DEPTH),
+        REGISTER(EXMEMCNT, s_reg_MI_EXMEMCNT),
         REGISTER(IME, s_reg_OS_IME),
         REGISTER(IE, s_reg_OS_IE),
         REGISTER(IF, s_reg_OS_IF),
@@ -116,6 +117,15 @@ static uint8_t *map_memory(uint32_t address, size_t size)
     return NULL;
 }
 
+static void sample_extended_keys(void)
+{
+    /* The native simulator's system work and the guest's shared RAM are separate. */
+    const uint16_t keys = *(const volatile uint16_t *)HW_BUTTON_XY_BUF;
+    uint8_t *sample = map_memory(0x027fffa8u, 2);
+    sample[0] = (uint8_t)keys;
+    sample[1] = (uint8_t)(keys >> 8);
+}
+
 static void wait_interrupt(unsigned clear, uint32_t mask)
 {
     const unsigned bank_mode = 0x87;
@@ -134,10 +144,20 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
         ? GX_VRAM_SUB_BGEXTPLTT_0123_H : GX_VRAM_SUB_BGEXTPLTT_NONE;
     OS_WaitIrq(clear != 0, mask);
     if (mask & OS_IE_V_BLANK) {
-        /* The guest PXI touch callback samples this shared ARM7 result. */
+        sample_extended_keys();
+        /* The libntr port returns display coordinates through its raw TP API. */
+        TPData touch = {0};
+        if (TP_WaitRawResult(&touch))
+            touch = (TPData){.validity = TP_VALIDITY_INVALID_XY};
+        if (touch.touch == TP_TOUCH_OFF) {
+            touch.x = 0;
+            touch.y = 0;
+        }
+        const unsigned x = touch.x < GX_LCD_SIZE_X ? touch.x : GX_LCD_SIZE_X - 1;
+        const unsigned y = touch.y < GX_LCD_SIZE_Y ? touch.y : GX_LCD_SIZE_Y - 1;
         uint8_t *sample = map_memory(0x027fffaau, 4);
-        const uint32_t raw = (s_tpData.x & 0xfffu) | ((s_tpData.y & 0xfffu) << 12) |
-            ((s_tpData.touch & 1u) << 24) | ((s_tpData.validity & 3u) << 25);
+        const uint32_t raw = x | (y << 12) |
+            ((touch.touch & 1u) << 24) | ((touch.validity & 3u) << 25);
         for (unsigned i = 0; i < 4; ++i)
             sample[i] = (uint8_t)(raw >> (8 * i));
     }
@@ -232,5 +252,7 @@ static unsigned write_io(uint32_t address, unsigned width, uint32_t value)
 
 void NitroMain(void)
 {
+    TP_Init();
+    sample_extended_keys();
     (void)ntr_run_host_io((uint8_t *)HW_MAIN_MEM, map_memory, wait_interrupt, write_io);
 }

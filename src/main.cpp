@@ -179,6 +179,12 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         return;
     }
     if (yoshi_ayie && !explicit_catalog) {
+        // The guest backup routines share their card state with these ROM entry points.
+        std::erase_if(hooks, [](const auto& hook) {
+            return hook.second == "CARD_Init" || hook.second == "CARD_LockRom" ||
+                   hook.second == "CARD_UnlockRom";
+        });
+        options.legacy_card_backup = true;
         // The remaining touch routines use the guest PXI callback and TP state.
         const auto touch_init = hooks.find(0x02027d34u);
         if (touch_init != hooks.end() && touch_init->second == "TP_Init")
@@ -189,6 +195,9 @@ void process_rom(int argc, char** argv, int start, bool recompile)
             options.startup_calls.push_back(0x020cc75cu); // OS_InitThread initializes guest scheduler state.
             options.startup_calls.push_back(0x020290ecu); // PM_Init registers the guest power-manager callback.
         }
+        // Entering NitroMain directly skips the static initializers in the ROM startup.
+        if (application_entry && options.entry == application_entry)
+            options.startup_calls.push_back(0x0200ffc8u);
     }
     const auto overlays = read_overlays(input, rom);
     options.rom_path = fs::absolute(input);

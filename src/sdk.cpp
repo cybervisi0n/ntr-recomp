@@ -24,6 +24,18 @@ const std::map<std::string, Api>& sdk_apis()
         add("nitro/fx/fx_cp.h", Api::word, {"fx32"}, {"FX_Sqrt", "FX_Inv", "FX_InvSqrt"});
         add("nitro/fx/fx_trig.h", Api::word, {"fx32"}, {"FX_AtanIdx", "FX_AsinIdx", "FX_AcosIdx"});
         add("nitro/fx/fx_trig.h", Api::word, {"fx32", "fx32"}, {"FX_Atan2", "FX_Atan2Idx"});
+        add("nitro/fx/fx_mtx33.h", Api::none,
+            {"object:VecFx32", "object:MtxFx33", "object:VecFx32"}, {"MTX_MultVec33"});
+        add("nitro/fx/fx_mtx43.h", Api::none, {"object:MtxFx43"}, {"MTX_Identity43_"});
+        add("nitro/fx/fx_mtx43.h", Api::none,
+            {"object:MtxFx43", "object:MtxFx43", "object:MtxFx43"}, {"MTX_Concat43"});
+        add("nitro/fx/fx_mtx43.h", Api::none,
+            {"object:VecFx32", "object:MtxFx43", "object:VecFx32"}, {"MTX_MultVec43"});
+        add("nitro/fx/fx_vec.h", Api::none, {"object:VecFx32", "object:VecFx32"}, {"VEC_Normalize"});
+        add("nitro/fx/fx_vec.h", Api::none,
+            {"object:VecFx32", "object:VecFx32", "object:VecFx32"}, {"VEC_CrossProduct"});
+        add("nitro/fx/fx_vec.h", Api::word, {"object:VecFx32", "object:VecFx32"}, {"VEC_DotProduct"});
+        add("nitro/fx/fx_vec.h", Api::word, {"object:VecFx32"}, {"VEC_Mag"});
         add("nitro/os/common/tick.h", Api::wide, {}, {"OS_GetTick"});
         add("nitro/os/common/tick.h", Api::word, {}, {"OS_GetTickLo", "OS_IsTickAvailable"});
         add("nitro/os/common/tick.h", Api::none, {}, {"OS_InitTick"});
@@ -40,10 +52,14 @@ const std::map<std::string, Api>& sdk_apis()
             {"OS_RestoreInterrupts", "OS_RestoreInterrupts_IrqAndFiq"});
         add("nitro/os/common/system.h", Api::none, {}, {"OS_WaitVBlankIntr"});
         add("nitro/rtc/ARM9/api.h", Api::none, {}, {"RTC_Init"});
-        add("nitro/rtc/ARM9/api.h", Api::word, {"RTCDate"}, {"RTC_GetDate"});
-        add("nitro/rtc/ARM9/api.h", Api::word, {"RTCDate", "RTCTime"}, {"RTC_GetDateTime"});
+        add("nitro/rtc/ARM9/api.h", Api::word, {"object:RTCDate"}, {"RTC_GetDate"});
+        add("nitro/rtc/ARM9/api.h", Api::word, {"object:RTCDate", "object:RTCTime"}, {"RTC_GetDateTime"});
         add("nitro/spi/ARM9/tp.h", Api::none, {}, {"TP_Init"});
-        add("nitro/os/common/ownerInfo.h", Api::none, {"owner_info"}, {"OS_GetOwnerInfo"});
+        add("nitro/spi/ARM9/tp.h", Api::word, {"object:TPCalibrateParam"}, {"TP_GetUserInfo"});
+        add("nitro/spi/ARM9/tp.h", Api::none, {"nullable_object:TPCalibrateParam"}, {"TP_SetCalibrateParam"});
+        add("nitro/spi/ARM9/tp.h", Api::none,
+            {"object:TPData", "object:TPData"}, {"TP_GetCalibratedPoint"});
+        add("nitro/os/common/ownerInfo.h", Api::none, {"object:OSOwnerInfo"}, {"OS_GetOwnerInfo"});
         add("nitro/os/ARM9/cache.h", Api::none, {},
             {"DC_InvalidateAll", "DC_StoreAll", "DC_FlushAll", "DC_WaitWriteBufferEmpty",
              "IC_InvalidateAll"});
@@ -153,9 +169,11 @@ std::vector<std::string> adapter(const std::string& symbol)
         else if (kind.starts_with("nullable_ptr:"))
             call += std::format("(s->r[{0}] ? ntr_ptr(s, s->r[{0}], s->r[{1}]) : NULL)",
                                 i, kind.substr(13));
-        else if (kind == "owner_info" || kind == "RTCDate" || kind == "RTCTime")
-            call += std::format("({0} *)ntr_ptr(s, s->r[{1}], sizeof({0}))",
-                                kind == "owner_info" ? "OSOwnerInfo" : kind, i);
+        else if (kind.starts_with("object:"))
+            call += std::format("({0} *)ntr_ptr(s, s->r[{1}], sizeof({0}))", kind.substr(7), i);
+        else if (kind.starts_with("nullable_object:"))
+            call += std::format("(s->r[{1}] ? ({0} *)ntr_ptr(s, s->r[{1}], sizeof({0})) : NULL)",
+                                kind.substr(16), i);
         else
             call += std::format("({})s->r[{}]", kind, i);
     }

@@ -66,16 +66,19 @@ enum { MODE_USER = 0x10, MODE_FIQ = 0x11, MODE_SYSTEM = 0x1f };
 enum {
     IRQ_MASTER_ENABLE = 0x04000208, IRQ_ENABLE = 0x04000210, IRQ_FLAGS = 0x04000214,
     DISPLAY_STATUS = 0x04000004, VBLANK_STATUS_IRQ = 1 << 3, IRQ_VBLANK = 1,
-    IRQ_PXI_RECV = 1 << 18
+    IRQ_PXI_RECV = 1 << 18,
+    /* A fallback for guests polling IRQ state, since a host VBlank can block
+       for a full rendered frame. Allow useful guest work before that wait. */
+    POLLED_VBLANK_DISPATCHES = 256 * 1024
 };
 #define IRQ_RETURN UINT32_C(0xffff0010)
 enum { DMA_BASE = 0x040000b0, DMA_CHANNEL_SIZE = 12, DMA_CHANNEL_COUNT = 4 };
 enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
     PXI_FIFO_RECV = 0x04100000, PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
-    PXI_MIC_TAG = 9,
+    PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
-    TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16,
+    TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
     SND_SHARED_WORK = 26, SND_COMMAND_SIZE = 24, SND_COMMAND_COUNT = 256
 };
 static void run_dma(NtrState *s, unsigned channel, unsigned timing);
@@ -166,13 +169,15 @@ void ntr_wait_irq(NtrState *s, unsigned clear, uint32_t mask)
         ntr_fault(s, "no host interrupt handler", mask);
     s->wait_interrupt(clear, mask);
     if (mask & IRQ_VBLANK) {
+        s->irq_poll = 0;
         if (s->dma)
             for (unsigned i = 0; i < DMA_CHANNEL_COUNT; ++i)
                 run_dma(s, i, 1);
         if (s->irq_vector)
             s->irq_pending |= IRQ_VBLANK;
-        if (s->pxi && s->pxi->touch_auto && !s->pxi->reply)
-            s->pxi->reply = (TOUCH_AUTO_SAMPLE << 14) | PXI_TOUCH_TAG;
+        /* All samples in this frame use the stylus position captured by the host. */
+        if (s->pxi)
+            s->pxi->touch_samples_pending = s->pxi->touch_frequency;
     }
 }
 
@@ -329,6 +334,15 @@ void ntr_mul(NtrState *s, unsigned rd, uint32_t a, uint32_t b, uint32_t acc,
         nz(s, s->r[rd]);
 }
 
+uint32_t ntr_smul_halfwords(uint32_t a, uint32_t b, unsigned halves)
+{
+    const uint32_t left = (a >> (16 * (halves & 1))) & 0xffffu;
+    const uint32_t right = (b >> (16 * ((halves >> 1) & 1))) & 0xffffu;
+    const int32_t signed_left = (int32_t)(left ^ 0x8000u) - 0x8000;
+    const int32_t signed_right = (int32_t)(right ^ 0x8000u) - 0x8000;
+    return (uint32_t)(signed_left * signed_right);
+}
+
 static int64_t signed_word(uint32_t value)
 {
     return value & UINT32_C(0x80000000) ? (int64_t)value - INT64_C(0x100000000) : value;
@@ -462,12 +476,95 @@ static void math_store(uint8_t *regs, uint32_t offset, unsigned width, uint32_t 
     }
 }
 
+enum {
+    PXI_ARM7_READY = 0x027fff8c, ARM9_LOCK_ID_FLAGS = 0x027fffb0,
+    CARD_BACKUP_INIT = 0, CARD_BACKUP_ACK = 1, CARD_BACKUP_IDENTIFY = 2,
+    CARD_BACKUP_READ = 6, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
+    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_COMMAND_SIZE = 32,
+    CARD_BACKUP_SUCCESS = 0, CARD_BACKUP_MISMATCH = 1,
+    CARD_BACKUP_INVALID_PARAM = 2, CARD_BACKUP_UNSUPPORTED = 3
+};
+
+void ntr_init_legacy_card(NtrState *s, NtrCardBackup *backup)
+{
+    if (!mapped_pointer(s, ARM9_LOCK_ID_FLAGS, 8))
+        return;
+    /* The native OS_Init hook does not initialize the guest's ARM9 lock IDs. */
+    ntr_store(s, ARM9_LOCK_ID_FLAGS, 4, UINT32_MAX);
+    ntr_store(s, ARM9_LOCK_ID_FLAGS + 4, 4, 0xffff0000u);
+    memset(backup->bytes, 0xff, sizeof(backup->bytes));
+    s->pxi->card_backup = backup;
+    uint32_t ready = ntr_load(s, PXI_ARM7_READY, 4, 0);
+    ntr_store(s, PXI_ARM7_READY, 4, ready | (1u << PXI_CARD_BACKUP_TAG));
+}
+
+static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_t request)
+{
+    const uint32_t command = backup->command;
+    if (request == CARD_BACKUP_IDENTIFY) {
+        backup->identified = ntr_load(s, command + 4, 4, 0) == CARD_BACKUP_TYPE_EEPROM_4KBIT;
+        return backup->identified ? CARD_BACKUP_SUCCESS : CARD_BACKUP_UNSUPPORTED;
+    }
+    if (!backup->identified ||
+        (request != CARD_BACKUP_READ && request != CARD_BACKUP_PROGRAM && request != CARD_BACKUP_VERIFY))
+        return CARD_BACKUP_UNSUPPORTED;
+
+    const uint32_t src = ntr_load(s, command + 12, 4, 0);
+    const uint32_t dst = ntr_load(s, command + 16, 4, 0);
+    const uint32_t size = ntr_load(s, command + 20, 4, 0);
+    const bool read = request == CARD_BACKUP_READ;
+    const uint32_t offset = read ? src : dst;
+    const uint32_t address = read ? dst : src;
+    if (offset > sizeof(backup->bytes) || size > sizeof(backup->bytes) - offset ||
+        address < NTR_RAM_BASE || address > NTR_RAM_END || size > NTR_RAM_END - address)
+        return CARD_BACKUP_INVALID_PARAM;
+
+    uint8_t *memory = ntr_ptr(s, address, size);
+    uint8_t *eeprom = backup->bytes + offset;
+    if (read)
+        memcpy(memory, eeprom, size);
+    else if (request == CARD_BACKUP_PROGRAM)
+        memcpy(eeprom, memory, size);
+    else if (memcmp(eeprom, memory, size))
+        return CARD_BACKUP_MISMATCH;
+    return CARD_BACKUP_SUCCESS;
+}
+
+static void card_backup_request(NtrState *s, uint32_t data)
+{
+    NtrCardBackup *backup = s->pxi->card_backup;
+    if (backup->awaiting_command_address) {
+        backup->awaiting_command_address = 0;
+        backup->command = 0;
+        if ((data & 3) || data < NTR_RAM_BASE || data > NTR_RAM_END - CARD_BACKUP_COMMAND_SIZE)
+            return;
+        backup->command = data;
+        ntr_store(s, data, 4, CARD_BACKUP_SUCCESS);
+    } else if (data == CARD_BACKUP_INIT) {
+        /* The next FIFO word supplies the guest address of the command block. */
+        backup->awaiting_command_address = 1;
+        backup->identified = 0;
+        return;
+    } else if (backup->command) {
+        const unsigned result = card_backup_transfer(s, backup, data);
+        ntr_store(s, backup->command, 4, result);
+    } else {
+        return;
+    }
+    s->pxi->reply = (CARD_BACKUP_ACK << 6) | PXI_FLAG | PXI_CARD_BACKUP_TAG;
+}
+
 static void pxi_send(NtrState *s, uint32_t message)
 {
-    if (!(s->pxi->fifo_control & 0x8000) || (message & 32))
+    if (!(s->pxi->fifo_control & 0x8000))
         return;
     const unsigned tag = message & 31;
     const uint32_t data = message >> 6;
+    if (message & PXI_FLAG) {
+        if (tag == PXI_CARD_BACKUP_TAG && s->pxi->card_backup)
+            card_backup_request(s, data);
+        return;
+    }
     if (tag == PXI_MIC_TAG) {
         const unsigned index = (data >> 16) & 15;
         if (data & PXI_PACKET_START)
@@ -528,14 +625,21 @@ static void pxi_send(NtrState *s, uint32_t message)
     }
     if (tag == PXI_TOUCH_TAG) {
         if (data & PXI_PACKET_START)
-            s->pxi->touch_command = (data >> 8) & 127;
+            s->pxi->touch_request = data & 0xffffu;
         if (data & PXI_PACKET_END) {
-            const unsigned command = s->pxi->touch_command;
-            if (command == TOUCH_AUTO_ON)
-                s->pxi->touch_auto = 1;
-            else if (command == TOUCH_AUTO_OFF)
-                s->pxi->touch_auto = 0;
-            s->pxi->reply = ((PXI_PACKET_END | 0x8000u | (command << 8)) << 6) | tag;
+            const unsigned command = (s->pxi->touch_request >> 8) & 127;
+            unsigned result = 0;
+            if (command == TOUCH_AUTO_ON) {
+                const unsigned frequency = s->pxi->touch_request & 255u;
+                if (frequency && frequency <= TOUCH_MAX_FREQUENCY)
+                    s->pxi->touch_frequency = frequency;
+                else
+                    result = 2; /* Invalid PXI parameter. */
+            } else if (command == TOUCH_AUTO_OFF) {
+                s->pxi->touch_frequency = 0;
+                s->pxi->touch_samples_pending = 0;
+            }
+            s->pxi->reply = ((PXI_PACKET_END | 0x8000u | (command << 8) | result) << 6) | tag;
         }
         return;
     }
@@ -560,6 +664,11 @@ static void pxi_send(NtrState *s, uint32_t message)
         ntr_store(s, work, 4, ntr_load(s, work, 4, 0) + 1);
 }
 
+static bool pxi_has_input(const NtrPxi *pxi)
+{
+    return pxi->reply || pxi->touch_samples_pending;
+}
+
 uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_load)
 {
     if (width == 2 && (addr & 1))
@@ -571,10 +680,14 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
     if (s->pxi && aligned == PXI_SYNC && width == 2) {
         value = s->pxi->sync | s->pxi->peer_sync;
     } else if (s->pxi && aligned == PXI_FIFO_CONTROL && width == 2) {
-        value = s->pxi->fifo_control | 1u | (s->pxi->reply ? 0 : 0x0100);
+        value = s->pxi->fifo_control | 1u | (pxi_has_input(s->pxi) ? 0 : 0x0100);
     } else if (s->pxi && aligned == PXI_FIFO_RECV && width == 4) {
         value = s->pxi->reply;
         s->pxi->reply = 0;
+        if (!value && s->pxi->touch_samples_pending) {
+            --s->pxi->touch_samples_pending;
+            value = (TOUCH_AUTO_SAMPLE << 14) | PXI_TOUCH_TAG;
+        }
     } else if (aligned == IRQ_MASTER_ENABLE && width == 4) {
         value = (uint32_t)read_little(ntr_ptr(s, aligned, 2), 2);
     } else if (s->irq_vector && aligned - IRQ_FLAGS <= 4 - width) {
@@ -708,13 +821,13 @@ static void poll_irq(NtrState *s)
 {
     if (!s->irq_vector || !s->wait_interrupt)
         return;
-    if (++s->irq_poll == 4096) {
+    if (++s->irq_poll == POLLED_VBLANK_DISPATCHES) {
         s->irq_poll = 0;
         if ((ntr_load(s, IRQ_ENABLE, 4, 0) & IRQ_VBLANK) &&
             (ntr_load(s, DISPLAY_STATUS, 2, 0) & VBLANK_STATUS_IRQ))
             ntr_wait_irq(s, 0, IRQ_VBLANK);
     }
-    if (s->pxi && s->pxi->reply && (s->pxi->fifo_control & 0x0400))
+    if (s->pxi && pxi_has_input(s->pxi) && (s->pxi->fifo_control & 0x0400))
         s->irq_pending |= IRQ_PXI_RECV;
     if (!s->irq_pending || (s->cpsr_control & 0x80) ||
         !ntr_load(s, IRQ_MASTER_ENABLE, 4, 0) ||

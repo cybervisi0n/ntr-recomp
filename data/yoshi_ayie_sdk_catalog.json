@@ -188,6 +188,50 @@
       "sha256": "03dedb056d93e4d67f696cbce2aa102d149753258cf8d227ad819003781b5a3d"
     },
     {
+      "symbol": "MTX_Concat43",
+      "mode": "arm",
+      "size": 544,
+      "sha256": "cc4c589388c8bd9734516ad2cf6cde2265db44fc9934592ebf21d7d41e09eb38",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "f0472de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "MTX_Identity43_",
+      "mode": "arm",
+      "size": 40,
+      "sha256": "5aa80ef15096ef9bcf995983c2a274f91eaa7f9d8c9b2a733d0b29e1fb61d460",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "012aa0e3",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "MTX_MultVec33",
+      "mode": "arm",
+      "size": 132,
+      "sha256": "d0d397dbfd0fa0651f6634c830e67abdcac5d168786b7c4d5698c49c1c4c6b81",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "70402de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "MTX_MultVec43",
+      "mode": "arm",
+      "size": 188,
+      "sha256": "d785ad4cf8aa1efc020846d95244adc4d738e22c872ee7b601353dce01888af1",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "f0412de9",
+        "ignored": []
+      }
+    },
+    {
       "symbol": "OS_DisableInterrupts",
       "mode": "arm",
       "size": 20,
@@ -296,10 +340,87 @@
       "sha256": "998e380379759a4e0d5fd7545275ab96b7ce60d988d472ca632ac3aff79e2ec4"
     },
     {
+      "symbol": "TP_GetCalibratedPoint",
+      "mode": "arm",
+      "size": 304,
+      "sha256": "e613888c6edccf9d5b9eb9e6b147801d5a443ea8d5aaa96899c5f66ef4f14be1",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "70402de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "TP_GetUserInfo",
+      "mode": "arm",
+      "size": 140,
+      "sha256": "2fc2343cc8085e5b58bf6fe4066afc2b47b29dbe6d8b284479d271ca33b28a1c",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "70402de9",
+        "ignored": []
+      }
+    },
+    {
       "symbol": "TP_Init",
       "mode": "arm",
       "size": 144,
       "sha256": "34c4a2e873ca903624e7c6f52f6c0efc788bf15d69707c16aba7fee4d546105d"
+    },
+    {
+      "symbol": "TP_SetCalibrateParam",
+      "mode": "arm",
+      "size": 260,
+      "sha256": "20206ebf6ab02866171cb39ec3682715a14b94199e316c3bd3055119fea1f551",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "30402de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "VEC_CrossProduct",
+      "mode": "arm",
+      "size": 156,
+      "sha256": "3b6ee7f8a3e31b8be318a83169e88e66cbc6c242ea3f28418288d76eeaed613d",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "f04f2de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "VEC_DotProduct",
+      "mode": "arm",
+      "size": 68,
+      "sha256": "11cc9d5b7cc7a22be93ad0f63b4de53634b54d8373bf1271a3e5ea6d64683f9d",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "10402de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "VEC_Mag",
+      "mode": "arm",
+      "size": 140,
+      "sha256": "86c9d9f82b1316ed928a97ed69bb14f4bf7983c8974257f515d22a67759fe0c4",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "10402de9",
+        "ignored": []
+      }
+    },
+    {
+      "symbol": "VEC_Normalize",
+      "mode": "arm",
+      "size": 344,
+      "sha256": "a7299acc7ff98bdb2031c843d8052a50c40c95fc2052e2f093927f8b46254995",
+      "normalization": {
+        "anchor_offset": 0,
+        "anchor": "f0412de9",
+        "ignored": []
+      }
     }
   ]
 }
