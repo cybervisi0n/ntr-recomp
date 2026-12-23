@@ -4,6 +4,7 @@
 namespace ntr::assets {
 inline constexpr std::string_view catalog = R"NTR_ASSET(@CATALOG@)NTR_ASSET";
 inline constexpr std::string_view yoshi_catalog = R"NTR_ASSET(@YOSHI_CATALOG@)NTR_ASSET";
+inline constexpr std::string_view scribblenauts_catalog = R"NTR_ASSET(@SCRIBBLENAUTS_CATALOG@)NTR_ASSET";
 inline constexpr std::string_view normalized_catalog = R"NTR_ASSET(@NORMALIZED_CATALOG@)NTR_ASSET";
 inline constexpr std::string_view runtime_h = R"NTR_ASSET(@RUNTIME_H@)NTR_ASSET";
 inline constexpr std::string_view runtime_c = R"NTR_ASSET(@RUNTIME_C@)NTR_ASSET";

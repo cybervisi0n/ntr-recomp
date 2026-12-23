@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "signatures": [
+    {
+      "symbol": "CARDi_ReadRom",
+      "mode": "thumb",
+      "size": 188,
+      "sha256": "95670adb8bbaaefe19bb2dd6e1dfaf7bd560954798c711908ba6b6cd7b59ee8c"
+    },
+    {
+      "symbol": "FS_LoadOverlay",
+      "mode": "thumb",
+      "size": 48,
+      "sha256": "7382ee0c7718045e1e45b97ab8256788c6819bdad5050d8ed6f9336a1b444b29"
+    },
+    {
+      "symbol": "FS_UnloadOverlay",
+      "mode": "thumb",
+      "size": 42,
+      "sha256": "eed07b0c3a5351e90a0250b6c0c0087391ebf52f351d21f1afcee53ad42ff24f"
+    }
+  ]
+}

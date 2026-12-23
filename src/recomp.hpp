@@ -109,6 +109,7 @@ struct Options {
     std::vector<FunctionSymbol> symbols;
     bool strict = false;
     bool legacy_card_backup = false;
+    unsigned sound_shared_work_command = 26;
 };
 void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& overlays,
               const Arm9Layout& layout, const Catalog& catalog, const Options& options,

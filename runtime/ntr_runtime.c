@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include "ntr_runtime.h"
 
 #include <inttypes.h>
@@ -5,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 _Noreturn void ntr_fault(NtrState *s, const char *reason, uint32_t detail)
 {
@@ -73,15 +75,17 @@ enum {
 };
 #define IRQ_RETURN UINT32_C(0xffff0010)
 enum { DMA_BASE = 0x040000b0, DMA_CHANNEL_SIZE = 12, DMA_CHANNEL_COUNT = 4 };
+enum { TIMER_BASE = 0x04000100, TIMER_SIZE = 4, TIMER_COUNT = 4 };
 enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
     PXI_FIFO_RECV = 0x04100000, PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
     PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
     TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
-    SND_SHARED_WORK = 26, SND_COMMAND_SIZE = 24, SND_COMMAND_COUNT = 256
+    SND_COMMAND_SIZE = 24, SND_COMMAND_COUNT = 256
 };
 static void run_dma(NtrState *s, unsigned channel, unsigned timing);
+static void update_timers(NtrState *s);
 
 static unsigned register_bank(NtrState *s, unsigned mode)
 {
@@ -184,8 +188,49 @@ void ntr_wait_irq(NtrState *s, unsigned clear, uint32_t mask)
 void ntr_halt(NtrState *s)
 {
     const uint32_t enabled = ntr_load(s, IRQ_ENABLE, 4, 0);
-    if (!(enabled & ntr_load(s, IRQ_FLAGS, 4, 0)))
-        ntr_wait_irq(s, 0, enabled);
+    if (s->timers && s->timers->enabled)
+        update_timers(s);
+    if (enabled & ntr_load(s, IRQ_FLAGS, 4, 0))
+        return;
+    if (!s->irq_vector || (enabled & IRQ_VBLANK)) {
+        ntr_wait_irq(s, 0, s->irq_vector ? IRQ_VBLANK : enabled);
+    } else {
+        /* Other ARM9 interrupt sources run in the guest runtime. Yield
+           briefly so the guest dispatcher can deliver their pending IRQs. */
+        const struct timespec delay = {.tv_nsec = 100000};
+        nanosleep(&delay, NULL);
+    }
+}
+
+unsigned ntr_cp15_transfer(NtrState *s, uint32_t word)
+{
+    if ((word & 0x0fe00f10u) != 0x0e000f10u)
+        return 0;
+    const unsigned rd = (word >> 12) & 15;
+    const unsigned address = word & 0x000f00efu;
+    const bool read = word & (1u << 20);
+    if (rd == 15)
+        return 0;
+    /* Host memory is coherent, so these cache maintenance operations require
+       no synchronization with an emulated cache. */
+    if (!read && (address == 0x70005 || address == 0x70025 ||
+                  address == 0x70007 || address == 0x7008a ||
+                  address == 0x7002e || address == 0x7000e))
+        return 1;
+    if (!s->cp15)
+        return 0;
+    uint32_t *reg;
+    if ((address & ~0x60u) == 0x50000)
+        reg = &s->cp15->permissions[(address >> 5) & 3];
+    else if ((address & ~7u) == 0x60000)
+        reg = &s->cp15->protection_regions[address & 7];
+    else
+        return 0;
+    if (read)
+        s->r[rd] = *reg;
+    else
+        *reg = s->r[rd];
+    return 1;
 }
 
 unsigned ntr_bios_svc(NtrState *s, unsigned service)
@@ -199,6 +244,20 @@ unsigned ntr_bios_svc(NtrState *s, unsigned service)
     case 0x05: /* VBlankIntrWait */
         ntr_wait_irq(s, 1, 1);
         return 1;
+    case 0x0b: /* CpuSet */
+    case 0x0c: { /* CpuFastSet */
+        const uint32_t control = s->r[2];
+        const unsigned width = service == 0x0c || (control & (1u << 26)) ? 4 : 2;
+        const uint32_t units = control & 0x1fffff;
+        const uint32_t size = (service == 0x0c ? (units + 7) & ~7u : units) * width;
+        const uint32_t src = s->r[0] & ~(width - 1u);
+        const uint32_t dest = s->r[1] & ~(width - 1u);
+        if (size && (control & (1u << 24)))
+            ntr_mem_fill(s, ntr_load(s, src, width, 0), dest, size, width);
+        else
+            ntr_mem_copy(s, src, dest, size, width);
+        return 1;
+    }
     case 0x14: { /* UncompressRL8 */
         uint32_t src = s->r[0];
         uint32_t dest = s->r[1];
@@ -393,6 +452,64 @@ static void write_little(volatile uint8_t *bytes, unsigned width, uint64_t value
         bytes[i] = (uint8_t)(value >> (i * 8));
 }
 
+static void update_timers(NtrState *s)
+{
+    NtrTimers *timers = s->timers;
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return;
+    const uint64_t frequency = 33513982;
+    const uint64_t cycles = (uint64_t)now.tv_sec * frequency + now.tv_nsec * frequency / 1000000000;
+    const uint64_t elapsed = cycles - timers->cycles;
+    timers->cycles = cycles;
+    uint64_t overflows = 0;
+    for (unsigned i = 0; i < TIMER_COUNT; ++i) {
+        NtrTimer *timer = &timers->channels[i];
+        const unsigned prescalers[] = {1, 64, 256, 1024};
+        const unsigned divisor = prescalers[timer->control & 3];
+        uint64_t ticks = overflows;
+        if (i == 0 || !(timer->control & 4)) {
+            ticks = (elapsed + timer->fraction) / divisor;
+            timer->fraction = (elapsed + timer->fraction) % divisor;
+        }
+        overflows = 0;
+        if (!(timer->control & 0x80))
+            continue;
+        const uint64_t remaining = 0x10000u - timer->count;
+        if (ticks < remaining) {
+            timer->count += ticks;
+            continue;
+        }
+        const unsigned period = 0x10000u - timer->reload;
+        ticks -= remaining;
+        overflows = 1 + ticks / period;
+        timer->count = timer->reload + ticks % period;
+        if (timer->control & 0x40)
+            s->irq_pending |= 1u << (3 + i);
+    }
+}
+
+static void timer_store(NtrState *s, unsigned offset, unsigned width, uint32_t value)
+{
+    update_timers(s);
+    const unsigned channel = offset / TIMER_SIZE;
+    NtrTimer *timer = &s->timers->channels[channel];
+    if (offset % TIMER_SIZE < 2) {
+        timer->reload = (uint16_t)value;
+        if (width == 2)
+            return;
+        value >>= 16;
+    }
+    const unsigned previous = timer->control;
+    timer->control = value & 0xc7;
+    if (!(previous & 0x80) && (value & 0x80)) {
+        timer->count = timer->reload;
+        timer->fraction = 0;
+    }
+    const unsigned bit = 1u << channel;
+    s->timers->enabled = (s->timers->enabled & ~bit) | ((value & 0x80) ? bit : 0);
+}
+
 #define DMA_ENABLE UINT32_C(0x80000000)
 
 static void run_dma(NtrState *s, unsigned channel, unsigned timing)
@@ -411,7 +528,10 @@ static void run_dma(NtrState *s, unsigned channel, unsigned timing)
     if (!repeat)
         write_little(regs + 8, 4, control & ~DMA_ENABLE);
     for (uint32_t i = 0; i < (count ? count : 0x200000u); ++i) {
-        ntr_store(s, dest, width, ntr_load(s, source, width, 0));
+        /* ARM9 DMA cannot write to the low-address TCM window. The SDK
+           stops channel 0 by issuing a one-word transfer to address zero. */
+        if (dest >= NTR_RAM_BASE)
+            ntr_store(s, dest, width, ntr_load(s, source, width, 0));
         source += step[src_mode];
         dest += step[dst_mode];
     }
@@ -480,7 +600,8 @@ enum {
     PXI_ARM7_READY = 0x027fff8c, ARM9_LOCK_ID_FLAGS = 0x027fffb0,
     CARD_BACKUP_INIT = 0, CARD_BACKUP_ACK = 1, CARD_BACKUP_IDENTIFY = 2,
     CARD_BACKUP_READ = 6, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
-    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_COMMAND_SIZE = 32,
+    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001,
+    CARD_BACKUP_COMMAND_SIZE = 32,
     CARD_BACKUP_SUCCESS = 0, CARD_BACKUP_MISMATCH = 1,
     CARD_BACKUP_INVALID_PARAM = 2, CARD_BACKUP_UNSUPPORTED = 3
 };
@@ -502,10 +623,15 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
 {
     const uint32_t command = backup->command;
     if (request == CARD_BACKUP_IDENTIFY) {
-        backup->identified = ntr_load(s, command + 4, 4, 0) == CARD_BACKUP_TYPE_EEPROM_4KBIT;
-        return backup->identified ? CARD_BACKUP_SUCCESS : CARD_BACKUP_UNSUPPORTED;
+        const uint32_t type = ntr_load(s, command + 4, 4, 0);
+        switch (type) {
+        case CARD_BACKUP_TYPE_EEPROM_4KBIT: backup->capacity = 512; break;
+        case CARD_BACKUP_TYPE_EEPROM_512KBIT: backup->capacity = 65536; break;
+        default: backup->capacity = 0; break;
+        }
+        return backup->capacity ? CARD_BACKUP_SUCCESS : CARD_BACKUP_UNSUPPORTED;
     }
-    if (!backup->identified ||
+    if (!backup->capacity ||
         (request != CARD_BACKUP_READ && request != CARD_BACKUP_PROGRAM && request != CARD_BACKUP_VERIFY))
         return CARD_BACKUP_UNSUPPORTED;
 
@@ -515,7 +641,7 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
     const bool read = request == CARD_BACKUP_READ;
     const uint32_t offset = read ? src : dst;
     const uint32_t address = read ? dst : src;
-    if (offset > sizeof(backup->bytes) || size > sizeof(backup->bytes) - offset ||
+    if (offset > backup->capacity || size > backup->capacity - offset ||
         address < NTR_RAM_BASE || address > NTR_RAM_END || size > NTR_RAM_END - address)
         return CARD_BACKUP_INVALID_PARAM;
 
@@ -543,7 +669,7 @@ static void card_backup_request(NtrState *s, uint32_t data)
     } else if (data == CARD_BACKUP_INIT) {
         /* The next FIFO word supplies the guest address of the command block. */
         backup->awaiting_command_address = 1;
-        backup->identified = 0;
+        backup->capacity = 0;
         return;
     } else if (backup->command) {
         const unsigned result = card_backup_transfer(s, backup, data);
@@ -652,7 +778,7 @@ static void pxi_send(NtrState *s, uint32_t message)
     for (unsigned i = 0; command && i < SND_COMMAND_COUNT; ++i) {
         if (command < NTR_RAM_BASE || command > NTR_RAM_END - SND_COMMAND_SIZE || (command & 3))
             return;
-        if (ntr_load(s, command + 4, 4, 0) == SND_SHARED_WORK) {
+        if (ntr_load(s, command + 4, 4, 0) == s->pxi->sound_shared_work_command) {
             const uint32_t work = ntr_load(s, command + 8, 4, 0);
             if (work >= NTR_RAM_BASE && work <= NTR_RAM_END - 4 && !(work & 3))
                 s->pxi->sound_work = work;
@@ -676,6 +802,7 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
     const uint32_t aligned = width == 4 ? addr & ~UINT32_C(3) : addr;
     const uint32_t math_offset = aligned - MATH_BASE;
     const uint32_t dma_offset = aligned - DMA_BASE;
+    const uint32_t timer_offset = aligned - TIMER_BASE;
     uint32_t value;
     if (s->pxi && aligned == PXI_SYNC && width == 2) {
         value = s->pxi->sync | s->pxi->peer_sync;
@@ -695,8 +822,18 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
         value = (s->irq_pending >> ((aligned - IRQ_FLAGS) * 8)) & mask;
     } else if (s->dma && dma_offset <= sizeof(s->dma->registers) - width) {
         value = (uint32_t)read_little(s->dma->registers + dma_offset, width);
+    } else if (s->timers && width >= 2 && timer_offset < TIMER_SIZE * TIMER_COUNT) {
+        update_timers(s);
+        const NtrTimer *timer = &s->timers->channels[timer_offset / TIMER_SIZE];
+        if (width == 4)
+            value = timer->count | ((uint32_t)timer->control << 16);
+        else
+            value = timer_offset % TIMER_SIZE == 0 ? timer->count : timer->control;
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
         value = (uint32_t)read_little(s->math->registers + math_offset, width);
+    } else if (s->wait_interrupt && aligned >= 0x08000000u && aligned < 0x0a000000u) {
+        /* This guest has no Slot-2 cartridge bus connected. */
+        value = UINT32_MAX >> (32 - width * 8);
     } else {
         const volatile uint8_t *bytes = mapped_pointer(s, aligned, width);
         if (bytes)
@@ -720,6 +857,7 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
     const uint32_t aligned = width == 4 ? addr & ~UINT32_C(3) : addr;
     const uint32_t math_offset = aligned - MATH_BASE;
     const uint32_t dma_offset = aligned - DMA_BASE;
+    const uint32_t timer_offset = aligned - TIMER_BASE;
     if (s->pxi && aligned == PXI_SYNC && width == 2) {
         s->pxi->sync = value & 0x4f00u;
         /* The ARM7 SDK advances its countdown after the ARM9 echoes each value. */
@@ -739,6 +877,8 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
         const unsigned channel = dma_offset / DMA_CHANNEL_SIZE;
         if (channel < DMA_CHANNEL_COUNT && dma_offset % DMA_CHANNEL_SIZE + width == DMA_CHANNEL_SIZE)
             run_dma(s, channel, 0);
+    } else if (s->timers && width >= 2 && timer_offset < TIMER_SIZE * TIMER_COUNT) {
+        timer_store(s, timer_offset, width, value);
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
         math_store(s->math->registers, math_offset, width, value);
     } else if ((aligned >> 24) != 4 || !s->write_io || !s->write_io(aligned, width, value)) {
@@ -821,7 +961,9 @@ static void poll_irq(NtrState *s)
 {
     if (!s->irq_vector || !s->wait_interrupt)
         return;
-    if (++s->irq_poll == POLLED_VBLANK_DISPATCHES) {
+    if ((++s->irq_poll & 1023u) == 0 && s->timers && s->timers->enabled)
+        update_timers(s);
+    if (s->irq_poll == POLLED_VBLANK_DISPATCHES) {
         s->irq_poll = 0;
         if ((ntr_load(s, IRQ_ENABLE, 4, 0) & IRQ_VBLANK) &&
             (ntr_load(s, DISPLAY_STATUS, 2, 0) & VBLANK_STATUS_IRQ))

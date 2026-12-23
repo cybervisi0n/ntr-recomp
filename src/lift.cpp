@@ -114,11 +114,17 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
     if ((word & 0x0f000000u) == 0x0f000000u) {
         const unsigned service = (word >> 16) & 255u;
         const unsigned number = service ? service : word & 255u;
-        if (number == 3 || number == 4 || number == 5 || number == 0x14)
+        if (number == 3 || number == 4 || number == 5 ||
+            number == 0x0b || number == 0x0c || number == 0x14)
             return ins({std::format("ntr_bios_svc(s, {});", number)});
     }
     if ((word & 0x0fff0fff) == 0x0e070f90)
         return ins({"ntr_halt(s);"});
+    if (rd != 15 && ((word & 0x0fef0f9fu) == 0x0e050f10u ||
+                     (word & 0x0fef0ff8u) == 0x0e060f10u))
+        return ins({std::format("if (!ntr_cp15_transfer(s, {})) "
+                                "ntr_fault(s, \"unsupported CP15 transfer\", {});",
+                                literal(word), literal(word))});
     const auto exchange = word & 0x0ffffff0;
     if (exchange == 0x012fff10 || exchange == 0x012fff30) {
         if (rm == 15)
@@ -249,7 +255,8 @@ std::optional<Instruction> lift_thumb(uint32_t pc, unsigned half, std::optional<
         return Instruction{2, std::move(code), {}, !indirect || link, 14, indirect};
     };
     const unsigned rd = half & 7, rs = (half >> 3) & 7, rn = (half >> 6) & 7, imm8 = half & 255;
-    if ((half >> 8) == 0xdf && (imm8 == 3 || imm8 == 4 || imm8 == 5 || imm8 == 0x14))
+    if ((half >> 8) == 0xdf && (imm8 == 3 || imm8 == 4 || imm8 == 5 ||
+                               imm8 == 0x0b || imm8 == 0x0c || imm8 == 0x14))
         return ins({std::format("ntr_bios_svc(s, {});", imm8)});
     const auto flags = [&](unsigned op, unsigned dst, std::string_view left, std::string_view right) {
         return ins({"s->shifter_carry = s->c;", alu(op, dst, left, right, true, true)});

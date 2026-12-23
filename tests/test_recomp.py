@@ -387,9 +387,8 @@ class RecompTest(unittest.TestCase):
         image = words(
             0xe92d4000, 0xe59f0014, 0xe59f1014, 0xe59f2014,
             0xe12fff32, 0xe5d10003, 0xe8bd8000, 0,
-            RAM_BASE + 48, RAM_BASE + 0x1000, (RAM_BASE + 44) | 1,
-            0x4770df14, 0x00000430,
-        ) + bytes([0, 5, 0x80, 123])
+            RAM_BASE + 52, RAM_BASE + 0x1000, (RAM_BASE + 44) | 1,
+        ) + halves(0xb500, 0xdf14, 0xbd00, 0x46c0) + words(0x00000430) + bytes([0, 5, 0x80, 123])
         make_rom(self.rom, image)
         output = self.directory / "native"
         command(self.rom, "-o", output, "--strict")

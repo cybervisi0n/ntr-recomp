@@ -60,11 +60,10 @@ const std::map<std::string, Api>& sdk_apis()
         add("nitro/spi/ARM9/tp.h", Api::none,
             {"object:TPData", "object:TPData"}, {"TP_GetCalibratedPoint"});
         add("nitro/os/common/ownerInfo.h", Api::none, {"object:OSOwnerInfo"}, {"OS_GetOwnerInfo"});
-        add("nitro/os/ARM9/cache.h", Api::none, {},
+        add(nullptr, Api::none, {},
             {"DC_InvalidateAll", "DC_StoreAll", "DC_FlushAll", "DC_WaitWriteBufferEmpty",
-             "IC_InvalidateAll"});
-        add("nitro/os/ARM9/cache.h", Api::none, {"ptr:1", "u32"},
-            {"DC_InvalidateRange", "DC_StoreRange", "DC_FlushRange", "IC_InvalidateRange"});
+             "IC_InvalidateAll", "DC_InvalidateRange", "DC_StoreRange", "DC_FlushRange",
+             "IC_InvalidateRange"});
         add("nitro/gx/gx.h", Api::none, {}, {"GX_Init", "GX_DispOff", "GX_DispOn"});
         add("nitro/gx/gx.h", Api::none, {"GXDispMode", "GXBGMode", "GXBG0As"}, {"GX_SetGraphicsMode"});
         add("nitro/gx/gx.h", Api::none, {"GXBGMode"}, {"GXS_SetGraphicsMode"});
@@ -125,6 +124,10 @@ std::vector<std::string> adapter(const std::string& symbol)
         return {"s->r[0] = ntr_irq_control(s, " + mask + ", " + mask + ");"};
     if (symbol.starts_with("OS_RestoreInterrupts"))
         return {"s->r[0] = ntr_irq_control(s, " + mask + ", s->r[0]);"};
+    // Guest memory accesses are coherent with the host. In particular, cache
+    // range operations do not dereference the specified guest address.
+    if (symbol.starts_with("DC_") || symbol.starts_with("IC_"))
+        return {"(void)s;"};
     if (!api.header) {
         static const std::map<std::string, std::string> operations{
             {"MI_CpuCopy8", "ntr_mem_copy(s, s->r[0], s->r[1], s->r[2], 1);"},

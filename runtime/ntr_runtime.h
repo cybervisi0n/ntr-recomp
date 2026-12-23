@@ -58,15 +58,30 @@ typedef struct {
 } NtrDma;
 
 typedef struct {
-    uint8_t bytes[512];
+    uint32_t permissions[4], protection_regions[8];
+} NtrCp15;
+
+typedef struct {
+    uint16_t reload, count, control, fraction;
+} NtrTimer;
+
+typedef struct {
+    uint64_t cycles;
+    NtrTimer channels[4];
+    unsigned enabled;
+} NtrTimers;
+
+typedef struct {
+    uint8_t bytes[65536];
     uint32_t command;
     unsigned awaiting_command_address;
-    unsigned identified;
+    uint32_t capacity;
 } NtrCardBackup;
 
 typedef struct {
     NtrCardBackup *card_backup;
     uint32_t sound_work;
+    unsigned sound_shared_work_command;
     uint16_t fifo_control;
     uint16_t sync;
     unsigned peer_sync;
@@ -102,6 +117,8 @@ struct NtrState {
     NtrMath *math;
     NtrPxi *pxi;
     NtrDma *dma;
+    NtrCp15 *cp15;
+    NtrTimers *timers;
     NtrWriteIo write_io;
 };
 
@@ -116,6 +133,7 @@ void ntr_msr(NtrState *s, uint32_t value, unsigned fields, unsigned saved);
 void ntr_wait_irq(NtrState *s, unsigned clear, uint32_t mask);
 void ntr_halt(NtrState *s);
 unsigned ntr_bios_svc(NtrState *s, unsigned service);
+unsigned ntr_cp15_transfer(NtrState *s, uint32_t word);
 uint32_t ntr_irq_control(NtrState *s, unsigned mask, unsigned value);
 uint32_t ntr_shift(NtrState *s, uint32_t value, unsigned kind, unsigned count,
                    unsigned by_register, unsigned update);

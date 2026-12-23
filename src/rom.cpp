@@ -166,9 +166,19 @@ std::optional<uint32_t> arm9_application_entry(const Rom& rom)
     };
 
     // NitroSDK's ARM startup tail loads NitroMain and the reset-vector return address.
+    // DTCM startup can align the system stack before entering NitroMain.
+    constexpr std::array<uint32_t, 4> align_stack{0xe31d0004u, 0x1a000000u,
+                                                 0xea000000u, 0xe24dd004u};
     std::optional<uint32_t> found;
     for (size_t pos = start; pos < start + 0x400 && pos + 12 <= size; pos += 4) {
-        const auto branch = u32(rom.image, pos + 8);
+        size_t jump = pos + 8;
+        if (jump + 20 <= size &&
+            u32(rom.image, jump) == align_stack[0] &&
+            u32(rom.image, jump + 4) == align_stack[1] &&
+            u32(rom.image, jump + 8) == align_stack[2] &&
+            u32(rom.image, jump + 12) == align_stack[3])
+            jump += 16;
+        const auto branch = u32(rom.image, jump);
         if ((branch & 0xfffffff0u) != 0xe12fff10u || (branch & 15) >= 13 ||
             load_literal(pos + 4, 14) != 0xffff0000u)
             continue;

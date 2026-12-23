@@ -1,8 +1,10 @@
 #include "ntr_runtime.h"
+#include <string.h>
 #include <nitro/types.h>
 #include <nitro/hw/X86/mmap_global.h>
 #include <nitro/hw/X86/mmap_main.h>
 #include <nitro/hw/X86/mmap_shared.h>
+#include <nitro/hw/X86/mmap_vram.h>
 #include <nitro/hw/X86/ioreg_G2.h>
 #include <nitro/hw/X86/ioreg_G2S.h>
 #include <nitro/hw/X86/ioreg_G3.h>
@@ -20,6 +22,9 @@
 
 static uint8_t *map_memory(uint32_t address, size_t size)
 {
+    /* The native adapter starts the application directly, without running
+       the DS firmware's Slot-2 detection. */
+    static uint16_t post_flag;
     static const struct {
         uint32_t base, size;
         volatile void *host;
@@ -89,6 +94,7 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         REGISTER(IF, s_reg_OS_IF),
         REGISTER(KEYINPUT, s_reg_PAD_KEYINPUT),
         REGISTER(KEYCNT, s_reg_PAD_KEYCNT),
+        REGION(0x04000300u, post_flag),
         REGISTER(SWAP_BUFFERS, s_reg_G3_SWAP_BUFFERS),
         REGION(0x05000000u, s_HW_BG_PLTT),
         REGION(0x05000200u, s_HW_OBJ_PLTT),
@@ -107,6 +113,12 @@ static uint8_t *map_memory(uint32_t address, size_t size)
     };
     if (address >= 0x027ff000u && address < 0x02800000u && size <= 0x02800000u - address)
         return (uint8_t *)HW_MAIN_MEM_SHARED + (address - 0x027ff000u);
+    if (address >= 0x06000000u && address < 0x06800000u) {
+        const size_t view_sizes[] = {sizeof(s_HW_BG_VRAM), sizeof(s_HW_DB_BG_VRAM),
+                                     sizeof(s_HW_OBJ_VRAM), sizeof(s_HW_DB_OBJ_VRAM)};
+        const uint32_t window = address & 0xffe00000u;
+        address = window + (address - window) % view_sizes[(window - 0x06000000u) >> 21];
+    }
     for (size_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {
         if (address < regions[i].base)
             continue;
@@ -126,6 +138,34 @@ static void sample_extended_keys(void)
     sample[1] = (uint8_t)(keys >> 8);
 }
 
+static const uint8_t *single_extended_obj_palette(uint32_t display, const uint8_t *oam,
+                                                  size_t size, const uint8_t *bank)
+{
+    if (!bank || (display & 0x80001000u) != 0x80001000u)
+        return NULL;
+    static const unsigned heights[3][4] = {{8, 16, 32, 64}, {8, 8, 16, 32}, {16, 32, 32, 64}};
+    int slot = -1;
+    for (size_t i = 0; i < size; i += 8) {
+        const unsigned attr0 = oam[i] | ((unsigned)oam[i + 1] << 8);
+        const unsigned attr1 = oam[i + 2] | ((unsigned)oam[i + 3] << 8);
+        const unsigned shape = attr0 >> 14;
+        if ((attr0 & 0x300) == 0x200 || shape >= 3)
+            continue;
+        const unsigned height = heights[shape][attr1 >> 14] << ((attr0 & 0x300) == 0x300);
+        const unsigned y = attr0 & 255;
+        if (y >= GX_LCD_SIZE_Y && y + height <= 256)
+            continue;
+        const unsigned mode = (attr0 >> 10) & 3;
+        if (mode >= 2)
+            continue; /* Window and direct-color sprites do not use a palette. */
+        const int sprite_slot = oam[i + 5] >> 4;
+        if (!(attr0 & 0x2000) || (slot >= 0 && slot != sprite_slot))
+            return NULL;
+        slot = sprite_slot;
+    }
+    return slot < 0 ? NULL : bank + slot * 512;
+}
+
 static void wait_interrupt(unsigned clear, uint32_t mask)
 {
     const unsigned bank_mode = 0x87;
@@ -142,7 +182,33 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
     }
     s_SIM_GXSubBgExtPltt = (s_reg_GX_VRAMCNT_H & bank_mode) == 0x82
         ? GX_VRAM_SUB_BGEXTPLTT_0123_H : GX_VRAM_SUB_BGEXTPLTT_NONE;
+
+    /* libntr's OBJ compositor looks up a single 256-color palette per
+       engine. Present the extended palette when the visible sprites all
+       use the same slot, then restore the guest's standard palette. */
+    const uint8_t *main_bank = (s_reg_GX_VRAMCNT_F & bank_mode) == 0x85
+        ? (const uint8_t *)HW_LCDC_VRAM_F : (s_reg_GX_VRAMCNT_G & bank_mode) == 0x85
+        ? (const uint8_t *)HW_LCDC_VRAM_G : NULL;
+    const uint8_t *sub_bank = (s_reg_GX_VRAMCNT_I & 0x83) == 0x83
+        ? (const uint8_t *)HW_LCDC_VRAM_I : NULL;
+    const uint8_t *main_palette = single_extended_obj_palette(s_reg_GX_DISPCNT,
+        s_HW_OAM, sizeof(s_HW_OAM), main_bank);
+    const uint8_t *sub_palette = single_extended_obj_palette(s_reg_GXS_DB_DISPCNT,
+        s_HW_DB_OAM, sizeof(s_HW_DB_OAM), sub_bank);
+    uint8_t main_saved[sizeof(s_HW_OBJ_PLTT)], sub_saved[sizeof(s_HW_DB_OBJ_PLTT)];
+    if (main_palette) {
+        memcpy(main_saved, s_HW_OBJ_PLTT, sizeof(main_saved));
+        memcpy(s_HW_OBJ_PLTT, main_palette, sizeof(main_saved));
+    }
+    if (sub_palette) {
+        memcpy(sub_saved, s_HW_DB_OBJ_PLTT, sizeof(sub_saved));
+        memcpy(s_HW_DB_OBJ_PLTT, sub_palette, sizeof(sub_saved));
+    }
     OS_WaitIrq(clear != 0, mask);
+    if (main_palette)
+        memcpy(s_HW_OBJ_PLTT, main_saved, sizeof(main_saved));
+    if (sub_palette)
+        memcpy(s_HW_DB_OBJ_PLTT, sub_saved, sizeof(sub_saved));
     if (mask & OS_IE_V_BLANK) {
         sample_extended_keys();
         /* The libntr port returns display coordinates through its raw TP API. */

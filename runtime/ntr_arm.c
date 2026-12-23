@@ -101,6 +101,8 @@ static bool execute(NtrState *s, uint32_t word)
         ntr_halt(s);
         return true;
     }
+    if ((word & 0x0fe00f10u) == 0x0e000f10u)
+        return ntr_cp15_transfer(s, word);
     const uint32_t exchange = word & 0x0ffffff0;
     if (exchange == 0x012fff10 || exchange == 0x012fff30) {
         if (rm == 15)
@@ -202,6 +204,111 @@ static void step(NtrState *s, uint32_t word)
     s->pc = s->next;
 }
 
+static void thumb_transfer(NtrState *s, bool load, unsigned rd, uint32_t addr,
+                           unsigned width, bool sign)
+{
+    if (load)
+        s->r[rd] = ntr_load(s, addr, width, sign);
+    else
+        ntr_store(s, addr, width, s->r[rd]);
+}
+
+static bool thumb_execute(NtrState *s, unsigned half, uint32_t end)
+{
+    const uint32_t pc = s->pc & ~1u;
+    const unsigned rd = half & 7, rs = (half >> 3) & 7, rn = (half >> 6) & 7;
+    const unsigned imm8 = half & 255, dst = (half >> 8) & 7;
+    s->shifter_carry = s->c;
+    if ((half >> 8) == 0xdf)
+        return ntr_bios_svc(s, imm8);
+    if ((half & 0xf800) == 0xf000 && end - pc >= 4) {
+        const unsigned next = ntr_load(s, pc + 2, 2, 0);
+        const unsigned kind = next & 0xf800;
+        if (kind != 0xf800 && kind != 0xe800)
+            return false;
+        const uint32_t high = ((half & 0x7ffu) ^ 0x400u) - 0x400u;
+        const uint32_t target = pc + 4 + high * 4096u + (next & 0x7ffu) * 2u;
+        s->r[14] = (pc + 4) | 1u;
+        ntr_jump(s, target, kind == 0xf800);
+    } else if ((half & 0xf000) == 0xd000) {
+        const unsigned cond = (half >> 8) & 15;
+        if (cond >= 14)
+            return false;
+        if (ntr_condition(s, cond))
+            ntr_jump(s, pc + 4 + ((imm8 ^ 0x80u) - 0x80u) * 2u, 1);
+    } else if ((half & 0xf800) == 0xe000) {
+        const uint32_t displacement = ((half & 0x7ffu) ^ 0x400u) - 0x400u;
+        ntr_jump(s, pc + 4 + displacement * 2u, 1);
+    } else if ((half & 0xf800) == 0x1800) {
+        ntr_alu(s, half & 0x200 ? 2 : 4, rd, s->r[rs],
+                half & 0x400 ? rn : s->r[rn], 1, 1);
+    } else if ((half & 0xe000) == 0) {
+        const uint32_t result = ntr_shift(s, s->r[rs], (half >> 11) & 3, (half >> 6) & 31, 0, 1);
+        ntr_alu(s, 13, rd, 0, result, 1, 1);
+    } else if ((half & 0xe000) == 0x2000) {
+        static const unsigned ops[] = {13, 10, 4, 2};
+        ntr_alu(s, ops[(half >> 11) & 3], dst, s->r[dst], imm8, 1, 1);
+    } else if ((half & 0xfc00) == 0x4000) {
+        static const unsigned ops[] = {0, 1, 0, 0, 0, 5, 6, 0, 8, 2, 10, 11, 12, 0, 14, 15};
+        const unsigned kind = (half >> 6) & 15;
+        if (kind == 2 || kind == 3 || kind == 4 || kind == 7) {
+            const uint32_t result = ntr_shift(s, s->r[rd], kind == 7 ? 3 : kind - 2,
+                                              s->r[rs] & 255u, 1, 1);
+            ntr_alu(s, 13, rd, 0, result, 1, 1);
+        } else if (kind == 13) {
+            ntr_mul(s, rd, s->r[rd], s->r[rs], 0, 1);
+        } else {
+            ntr_alu(s, ops[kind], rd, kind == 9 ? 0 : s->r[rd], s->r[rs], 1, 1);
+        }
+    } else if ((half & 0xfc00) == 0x4400) {
+        static const unsigned ops[] = {4, 10, 13};
+        const unsigned target_reg = rd | ((half >> 4) & 8);
+        const unsigned src = (half >> 3) & 15, kind = (half >> 8) & 3;
+        if (kind == 3) {
+            if (rd || src == 15)
+                return false;
+            const uint32_t target = s->r[src];
+            if (half & 128)
+                s->r[14] = (pc + 2) | 1u;
+            ntr_jump(s, target, -1);
+        } else {
+            ntr_alu(s, ops[kind], target_reg, s->r[target_reg], s->r[src], kind == 1, 1);
+        }
+    } else if ((half & 0xf800) == 0x4800) {
+        s->r[dst] = ntr_load(s, ((pc + 4) & ~3u) + imm8 * 4, 4, 0);
+    } else if ((half & 0xf000) == 0x5000) {
+        static const unsigned widths[] = {4, 2, 1, 1, 4, 2, 1, 2};
+        const unsigned kind = (half >> 9) & 7;
+        thumb_transfer(s, kind >= 3, rd, s->r[rs] + s->r[rn], widths[kind], kind == 3 || kind == 7);
+    } else if ((half & 0xe000) == 0x6000 || (half & 0xf000) == 0x8000) {
+        const unsigned width = (half & 0xf000) == 0x8000 ? 2 : (half & 0x1000 ? 1 : 4);
+        thumb_transfer(s, half & 0x800, rd, s->r[rs] + ((half >> 6) & 31u) * width, width, false);
+    } else if ((half & 0xf000) == 0x9000) {
+        thumb_transfer(s, half & 0x800, dst, s->r[13] + imm8 * 4, 4, false);
+    } else if ((half & 0xf000) == 0xa000) {
+        s->r[dst] = (half & 0x800 ? s->r[13] : (pc + 4) & ~3u) + imm8 * 4;
+    } else if ((half & 0xff00) == 0xb000) {
+        const unsigned amount = (half & 127) * 4;
+        s->r[13] += half & 128 ? -amount : amount;
+    } else if ((half & 0xf600) == 0xb400) {
+        const bool pop = half & 0x800;
+        const unsigned mask = imm8 | (half & 0x100 ? 1u << (pop ? 15 : 14) : 0);
+        if (!mask)
+            return false;
+        ntr_multiple(s, 13, mask, pop ? 11 : 18);
+    } else if ((half & 0xf000) == 0xc000) {
+        const bool load = half & 0x800;
+        const unsigned reg_mask = 1u << dst;
+        if (!imm8 || (!load && (imm8 & reg_mask) && (imm8 & (reg_mask - 1))))
+            return false;
+        const bool writeback = !(load && (imm8 & reg_mask));
+        ntr_multiple(s, dst, imm8, 8 + 2 * writeback + load);
+    } else {
+        return false;
+    }
+    return true;
+}
+
 unsigned ntr_arm_guard(NtrState *s, uint32_t expected)
 {
     const uint32_t actual = ntr_load(s, s->pc, 4, 0);
@@ -227,15 +334,11 @@ void ntr_untranslated(NtrState *s, uint32_t base, uint32_t size)
     if ((s->pc & 1) && pc >= base && (uint64_t)(pc - base) + 2 <= size) {
         const uint16_t instruction = (uint16_t)ntr_load(s, pc, 2, 0);
         s->r[15] = pc + 4;
-        if ((instruction >> 8) == 0xdf && ntr_bios_svc(s, instruction & 255u)) {
-            s->pc += 2;
-            return;
-        }
-        if ((instruction & 0xff87u) == 0x4700u) {
-            ntr_jump(s, s->r[(instruction >> 3) & 15u], -1);
-            s->pc = s->next;
-            return;
-        }
+        s->next = s->pc + 2;
+        if (!thumb_execute(s, instruction, base + size))
+            ntr_fault(s, "unsupported live Thumb instruction", instruction);
+        s->pc = s->next;
+        return;
     }
     if (!(s->pc & 3) && s->pc >= base && (uint64_t)(s->pc - base) + 4 <= size) {
         step(s, ntr_load(s, s->pc, 4, 0));

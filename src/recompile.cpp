@@ -20,6 +20,37 @@ struct Plan {
     size_t lifted = 0;
 };
 
+void add_thumb_switch_targets(const Rom& rom, uint32_t pc, std::vector<uint32_t>& pending)
+{
+    const size_t offset = (pc & ~1u) - rom.base;
+    // CodeWarrior emits a bounds check followed by a signed halfword table
+    // relative to the ADD PC instruction's architectural PC.
+    if (offset < 14 || u16(rom.image, offset) != 0x4487 ||
+        u16(rom.image, offset - 2) != 0x1400 ||
+        u16(rom.image, offset - 4) != 0x0400 ||
+        u16(rom.image, offset - 6) != 0x88c0 ||
+        u16(rom.image, offset - 8) != 0x4478 ||
+        u16(rom.image, offset - 10) != 0x1800 ||
+        (u16(rom.image, offset - 12) & 0xff00) != 0xd800 ||
+        (u16(rom.image, offset - 14) & 0xff00) != 0x2800)
+        return;
+    const size_t count = (u16(rom.image, offset - 14) & 255) + 1;
+    const size_t table = offset + 2;
+    if (table + count * 2 > rom.image.size())
+        return;
+    for (size_t i = 0; i < count; ++i) {
+        const auto relative = int16_t(u16(rom.image, table + i * 2));
+        const int64_t target = int64_t(offset) + 4 + relative;
+        if (target < int64_t(table + count * 2) || target % 2 ||
+            uint64_t(target) + 2 > rom.image.size())
+            return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const auto relative = int16_t(u16(rom.image, table + i * 2));
+        pending.push_back((pc + 4 + relative) | 1u);
+    }
+}
+
 bool valid_pc(const Rom& rom, uint32_t pc)
 {
     const uint32_t addr = pc & ~1u;
@@ -122,6 +153,8 @@ Plan discover(const Rom& rom, const Hooks& hooks, const Options& options,
                 const auto next = size_t(offset) + 4 <= rom.image.size()
                     ? std::optional<unsigned>(u16(rom.image, offset + 2)) : std::nullopt;
                 inst = lift_thumb(addr, word, next);
+                if (word == 0x4487)
+                    add_thumb_switch_targets(rom, pc, pending);
             } else {
                 inst = lift_arm(addr, word);
             }
@@ -280,13 +313,17 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
                        "    NtrFiles files = {{0}};\n"
                        "    NtrMath math = {{0}};\n"
                        "    NtrDma dma = {{0}};\n"
-                       "    NtrPxi pxi = {{ .peer_sync = 8, .power_registers = {{0x0c}} }};\n"
+                       "    NtrCp15 cp15 = {{0}};\n"
+                       "    NtrTimers timers = {{0}};\n"
+                       "    NtrPxi pxi = {{ .peer_sync = 8, .power_registers = {{0x0c}},\n"
+                       "                    .sound_shared_work_command = {} }};\n"
                        "    NtrState state = {{ .ram = ram, .map_memory = map_memory, .files = &files,\n"
                        "                       .cartridge = &cartridge, .math = &math, .dma = &dma,\n"
+                       "                       .cp15 = &cp15, .timers = &timers,\n"
                        "                       .wait_interrupt = wait_interrupt, .write_io = write_io,\n"
                        "                       .pc = {}u, .cpsr_control = 0x1f, .main_step = arm9_step }};\n"
                        "    state.r[13] = {}u;\n    state.r[14] = NTR_RETURN;\n",
-                       address(entry), address(options.stack));
+                       options.sound_shared_work_command, address(entry), address(options.stack));
     if (options.legacy_card_backup)
         out << "    NtrCardBackup card_backup = {0};\n";
     if (!overlays.empty())
@@ -349,7 +386,7 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "            memcpy(header, ntr_rom_header, sizeof(ntr_rom_header));\n"
            "        if (wait_interrupt && map_memory(0x027fff8cu, 4)) {\n"
            "            state.pxi = &pxi;\n"
-           "            ntr_store(&state, 0x027fff8cu, 4, 0x03c0u);\n";
+           "            ntr_store(&state, 0x027fff8cu, 4, 0x33c0u);\n";
     if (options.legacy_card_backup)
         out << "            ntr_init_legacy_card(&state, &card_backup);\n";
     out << "        }\n"
