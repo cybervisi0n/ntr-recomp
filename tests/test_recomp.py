@@ -111,6 +111,60 @@ class RecompTest(unittest.TestCase):
         report = json.loads(command("scan", self.rom, "--catalog", self.catalog).stdout)
         self.assertEqual({row["status"] for row in report["matches"]}, {"missing"})
 
+    def test_touch_auto_calibration_keeps_raw_coordinates(self):
+        body = words(0xe3a00001, 0xe12fff1e)
+        make_rom(self.rom, words(0xe24d0008, 0xeaffffff) + body)  # sub r0, sp, #8; b hook
+        make_catalog(self.catalog, {"symbol": "TP_GetLatestCalibratedPointInAuto", "mode": "arm",
+                                    "pattern": body.hex(" ")})
+        output = self.directory / "out"
+        command(self.rom, "--catalog", self.catalog, "--output", output, "--strict")
+
+        header = self.directory / "nitro/spi/ARM9/tp.h"
+        header.parent.mkdir(parents=True)
+        header.write_text("""#include <stdint.h>
+typedef struct { uint16_t x, y, touch, validity; } TPData;
+void TP_GetLatestRawPointInAuto(TPData *point);
+void TP_GetCalibratedPoint(TPData *point, const TPData *raw);
+void TP_GetLatestCalibratedPointInAuto(TPData *point);
+""")
+        main = self.directory / "touch_calibration.c"
+        main.write_text("""#include "ntr_runtime.h"
+#include "nitro/spi/ARM9/tp.h"
+static uint8_t ram[NTR_RAM_SIZE];
+static const TPData *result;
+void TP_GetLatestRawPointInAuto(TPData *point)
+{
+    *point = (TPData){128, 177, 1, 0};
+}
+void TP_GetCalibratedPoint(TPData *point, const TPData *raw)
+{
+    /* Like the libntr port, preserve each raw coordinate after writing it. */
+    point->x = 0;
+    point->x = raw->x;
+    point->y = 0;
+    point->y = raw->y;
+    point->touch = raw->touch;
+    point->validity = raw->validity;
+    result = point;
+}
+void TP_GetLatestCalibratedPointInAuto(TPData *point)
+{
+    TP_GetLatestRawPointInAuto(point);
+    TP_GetCalibratedPoint(point, point);
+}
+int main(void)
+{
+    ntr_run(ram);
+    return !(result && result->x == 128 && result->y == 177 && result->touch == 1);
+}
+""")
+        binary = self.directory / ("touch_calibration.exe" if os.name == "nt" else "touch_calibration")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", self.directory, "-I", output, main,
+                        output / "recompiled.c", output / "arm9_image.c", output / "ntr_runtime.c",
+                        output / "ntr_arm.c", "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
     def test_normalized_fingerprint_respects_exact_matches_and_ambiguity(self):
         body = bytes(range(28))
         moved = body[:-4] + b"\xfe\xdc\xba\x98"
@@ -438,6 +492,59 @@ int main(void)
 }
 """)
         binary = self.directory / ("touch.exe" if os.name == "nt" else "touch")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
+    def test_sound_fifo_forwards_command_lists_and_polls_on_vblank(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        self.assertTrue((output / "ntr_sound.c").is_file())
+
+        harness = self.directory / "sound.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint8_t ram[NTR_RAM_SIZE];
+static unsigned calls;
+
+static void sound_commands(NtrState *s, uint32_t commands)
+{
+    ++calls;
+    assert(commands == (calls == 1 ? NTR_RAM_BASE : 0));
+    s->pxi->sound_work = NTR_RAM_BASE + 24;
+}
+
+static void wait_interrupt(unsigned clear, uint32_t mask)
+{
+    assert(!clear && mask == 1);
+}
+
+int main(void)
+{
+    const uint32_t control = 0x04000184u, send = 0x04000188u;
+    NtrPxi pxi = {.sound_shared_work_command = 29, .sound_commands = sound_commands};
+    NtrState s = {.pxi = &pxi, .ram = ram, .wait_interrupt = wait_interrupt};
+    ntr_store(&s, control, 2, 0x8400);
+    ntr_wait_irq(&s, 0, 1);
+    assert(calls == 0);
+    ntr_store(&s, send, 4, (NTR_RAM_BASE << 6) | 7u);
+    ntr_wait_irq(&s, 0, 1);
+    assert(calls == 2);
+
+    pxi.sound_commands = NULL;
+    pxi.sound_work = 0;
+    ntr_store(&s, NTR_RAM_BASE + 4, 4, 29);
+    ntr_store(&s, NTR_RAM_BASE + 8, 4, NTR_RAM_BASE + 24);
+    ntr_store(&s, send, 4, (NTR_RAM_BASE << 6) | 7u);
+    assert(ntr_load(&s, NTR_RAM_BASE + 24, 4, 0) == 1);
+    return 0;
+}
+""")
+        binary = self.directory / ("sound.exe" if os.name == "nt" else "sound")
         subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
                         "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
                         "-o", binary], check=True)

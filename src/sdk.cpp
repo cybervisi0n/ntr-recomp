@@ -59,6 +59,13 @@ const std::map<std::string, Api>& sdk_apis()
         add("nitro/spi/ARM9/tp.h", Api::none, {"nullable_object:TPCalibrateParam"}, {"TP_SetCalibrateParam"});
         add("nitro/spi/ARM9/tp.h", Api::none,
             {"object:TPData", "object:TPData"}, {"TP_GetCalibratedPoint"});
+        add("nitro/spi/ARM9/tp.h", Api::none, {"u16", "u16", "TPData[]", "u16"},
+            {"TP_RequestAutoSamplingStartAsync"});
+        add("nitro/spi/ARM9/tp.h", Api::none, {}, {"TP_RequestAutoSamplingStopAsync"});
+        add("nitro/spi/ARM9/tp.h", Api::none, {"TPRequestCommandFlag"}, {"TP_WaitBusy"});
+        add("nitro/spi/ARM9/tp.h", Api::word, {"TPRequestCommandFlag"}, {"TP_CheckError"});
+        add("nitro/spi/ARM9/tp.h", Api::none, {"object:TPData"},
+            {"TP_GetLatestCalibratedPointInAuto"});
         add("nitro/os/common/ownerInfo.h", Api::none, {"object:OSOwnerInfo"}, {"OS_GetOwnerInfo"});
         add(nullptr, Api::none, {},
             {"DC_InvalidateAll", "DC_StoreAll", "DC_FlushAll", "DC_WaitWriteBufferEmpty",
@@ -103,6 +110,17 @@ const std::map<std::string, Api>& sdk_apis()
 std::vector<std::string> adapter(const std::string& symbol)
 {
     const auto& api = sdk_apis().at(symbol);
+    if (symbol == "TP_RequestAutoSamplingStartAsync")
+        return {"u16 count = (u16)s->r[3];",
+                "TPData *samples = (TPData *)ntr_ptr(s, s->r[2], sizeof(*samples) * count);",
+                "TP_RequestAutoSamplingStartAsync((u16)s->r[0], (u16)s->r[1], samples, count);"};
+    if (symbol == "TP_GetLatestCalibratedPointInAuto") {
+        // libntr's port calibration needs separate buffers to preserve host coordinates.
+        return {"TPData *point = (TPData *)ntr_ptr(s, s->r[0], sizeof(*point));",
+                "TPData raw = {0};",
+                "TP_GetLatestRawPointInAuto(&raw);",
+                "TP_GetCalibratedPoint(point, &raw);"};
+    }
     if (symbol == "OS_GetProcMode")
         return {"s->r[0] = ntr_mrs(s, 0) & 0x1fu;"};
     if (symbol == "OS_GetCpsrIrq")

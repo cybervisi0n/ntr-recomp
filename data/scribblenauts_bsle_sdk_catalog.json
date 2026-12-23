@@ -18,6 +18,54 @@
       "mode": "thumb",
       "size": 42,
       "sha256": "eed07b0c3a5351e90a0250b6c0c0087391ebf52f351d21f1afcee53ad42ff24f"
+    },
+    {
+      "symbol": "TP_Init",
+      "mode": "thumb",
+      "size": 72,
+      "sha256": "66ece6eedc97443b4c81faac7c27bfd759f1bf9d62a2a88564aeac5f7588570b"
+    },
+    {
+      "symbol": "TP_GetUserInfo",
+      "mode": "thumb",
+      "size": 120,
+      "sha256": "f3be21cf8f72bbe256156afb90bec0ce96a6dbf790da8bd7e362e159ab52851f"
+    },
+    {
+      "symbol": "TP_SetCalibrateParam",
+      "mode": "thumb",
+      "size": 176,
+      "sha256": "f987b87b5dd3ba6619c53792b87d85fa6cded2b35bc9a6c18122a1eb2eacf48e"
+    },
+    {
+      "symbol": "TP_WaitBusy",
+      "mode": "thumb",
+      "size": 16,
+      "sha256": "38d106822ddd2d7b57ce8336b320d4c7ff1fd1d3841c9e0f6376f60ed33c4273"
+    },
+    {
+      "symbol": "TP_RequestAutoSamplingStartAsync",
+      "mode": "thumb",
+      "size": 168,
+      "sha256": "7d13f7b260f64afc7bf252eec695eb3a5581bfff792a546059b344ca69d3ea1b"
+    },
+    {
+      "symbol": "TP_RequestAutoSamplingStopAsync",
+      "mode": "thumb",
+      "size": 96,
+      "sha256": "914483c98550818d71ab1b8fe220fd6ea44bd91df37c9fd1e13aafa7010400ba"
+    },
+    {
+      "symbol": "TP_GetLatestCalibratedPointInAuto",
+      "mode": "thumb",
+      "size": 18,
+      "sha256": "d0099c464a4b56afe8a74474057960b2dc8a3876eeb973b9e5fde239045f9f97"
+    },
+    {
+      "symbol": "TP_CheckError",
+      "mode": "thumb",
+      "size": 12,
+      "sha256": "c17538923a6e4fe4149280dd97485bc7293bea68ffaea0f180d76addac054713"
     }
   ]
 }

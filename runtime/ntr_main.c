@@ -231,7 +231,7 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
 
 static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
 {
-    draw_msg_t command = {0};
+    SIM_G3_IRMsg_t command = {0};
     switch (op) {
     case G3OP_SWAP_BUFFERS:
         G3_SwapBuffers(p[0] & 1, (p[0] >> 1) & 1);
@@ -316,9 +316,14 @@ static unsigned write_io(uint32_t address, unsigned width, uint32_t value)
     return 0;
 }
 
+void ntr_sound_commands(NtrState *s, uint32_t commands);
+void ntr_sound_finish(void);
+
 void NitroMain(void)
 {
     TP_Init();
     sample_extended_keys();
-    (void)ntr_run_host_io((uint8_t *)HW_MAIN_MEM, map_memory, wait_interrupt, write_io);
+    (void)ntr_run_host_io_sound((uint8_t *)HW_MAIN_MEM, map_memory, wait_interrupt,
+                                write_io, ntr_sound_commands);
+    ntr_sound_finish();
 }

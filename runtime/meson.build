@@ -20,7 +20,7 @@ lifted_dep = declare_dependency(
 )
 meson.override_dependency('ntr-generated', lifted_dep)
 
-executable('ntr-recompiled-rom', 'ntr_main.c',
+executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c',
     dependencies: lifted_dep,
     link_language: 'cpp',
 )

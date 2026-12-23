@@ -308,7 +308,7 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
         out << "};\n";
     }
     out << std::format("\nstatic uint32_t run(uint8_t *ram, NtrMapMemory map_memory,"
-                       " NtrWaitInterrupt wait_interrupt, NtrWriteIo write_io, const char *rom_path)\n{{\n"
+                       " NtrWaitInterrupt wait_interrupt, NtrWriteIo write_io, NtrSoundCommands sound_commands, const char *rom_path)\n{{\n"
                        "    NtrCartridge cartridge = {{ .path = rom_path }};\n"
                        "    NtrFiles files = {{0}};\n"
                        "    NtrMath math = {{0}};\n"
@@ -316,7 +316,7 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
                        "    NtrCp15 cp15 = {{0}};\n"
                        "    NtrTimers timers = {{0}};\n"
                        "    NtrPxi pxi = {{ .peer_sync = 8, .power_registers = {{0x0c}},\n"
-                       "                    .sound_shared_work_command = {} }};\n"
+                       "                    .sound_shared_work_command = {}, .sound_commands = sound_commands }};\n"
                        "    NtrState state = {{ .ram = ram, .map_memory = map_memory, .files = &files,\n"
                        "                       .cartridge = &cartridge, .math = &math, .dma = &dma,\n"
                        "                       .cp15 = &cp15, .timers = &timers,\n"
@@ -405,14 +405,17 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "    if (cartridge.stream)\n        fclose(cartridge.stream);\n"
            "    return state.r[0];\n}\n";
     out << "\nuint32_t ntr_run_mapped_rom(uint8_t *ram, NtrMapMemory map_memory, const char *rom_path)\n{\n"
-           "    return run(ram, map_memory, NULL, NULL, rom_path);\n}\n";
-    out << "\nuint32_t ntr_run_host_io(uint8_t *ram, NtrMapMemory map_memory,"
-           " NtrWaitInterrupt wait_interrupt, NtrWriteIo write_io)\n{\n"
+           "    return run(ram, map_memory, NULL, NULL, NULL, rom_path);\n}\n";
+    out << "\nuint32_t ntr_run_host_io_sound(uint8_t *ram, NtrMapMemory map_memory,"
+           " NtrWaitInterrupt wait_interrupt, NtrWriteIo write_io, NtrSoundCommands sound_commands)\n{\n"
            "    const char *rom = getenv(\"NTR_ROM\");\n"
-           "    return run(ram, map_memory, wait_interrupt, write_io, rom ? rom : \"";
+           "    return run(ram, map_memory, wait_interrupt, write_io, sound_commands, rom ? rom : \"";
     for (unsigned char byte : options.rom_path.string())
         out << std::format("\\{:03o}", byte);
     out << "\");\n}\n";
+    out << "\nuint32_t ntr_run_host_io(uint8_t *ram, NtrMapMemory map_memory,"
+           " NtrWaitInterrupt wait_interrupt, NtrWriteIo write_io)\n{\n"
+           "    return ntr_run_host_io_sound(ram, map_memory, wait_interrupt, write_io, NULL);\n}\n";
     out << "\nuint32_t ntr_run_host(uint8_t *ram, NtrMapMemory map_memory,"
            " NtrWaitInterrupt wait_interrupt)\n{\n"
            "    return ntr_run_host_io(ram, map_memory, wait_interrupt, NULL);\n}\n";
@@ -626,6 +629,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "ntr_runtime.c", assets::runtime_c);
     write_file(stage.path() / "ntr_arm.c", assets::arm_c);
     write_file(stage.path() / "ntr_fs.c", assets::fs_c);
+    write_file(stage.path() / "ntr_sound.c", assets::sound_c);
     write_file(stage.path() / "ntr_main.c", assets::main_c);
     write_file(stage.path() / "meson.build", assets::meson);
     fs::create_directory(stage.path() / "subprojects");

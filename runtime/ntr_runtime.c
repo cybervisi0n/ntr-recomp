@@ -180,8 +180,11 @@ void ntr_wait_irq(NtrState *s, unsigned clear, uint32_t mask)
         if (s->irq_vector)
             s->irq_pending |= IRQ_VBLANK;
         /* All samples in this frame use the stylus position captured by the host. */
-        if (s->pxi)
+        if (s->pxi) {
             s->pxi->touch_samples_pending = s->pxi->touch_frequency;
+            if (s->pxi->sound_work && s->pxi->sound_commands)
+                s->pxi->sound_commands(s, 0);
+        }
     }
 }
 
@@ -771,10 +774,15 @@ static void pxi_send(NtrState *s, uint32_t message)
     }
     if (tag != PXI_SOUND_TAG)
         return;
+    if (s->pxi->sound_commands) {
+        s->pxi->sound_commands(s, data);
+        return;
+    }
+
     uint32_t command = data;
     if (!command)
-        return; /* Request to process work already acknowledged below. */
-    /* Complete NitroSDK sound command lists with no ARM7 audio output. */
+        return;
+    /* Keep command completion available to hosts without a sound backend. */
     for (unsigned i = 0; command && i < SND_COMMAND_COUNT; ++i) {
         if (command < NTR_RAM_BASE || command > NTR_RAM_END - SND_COMMAND_SIZE || (command & 3))
             return;

@@ -24,6 +24,7 @@ typedef void (*NtrStep)(NtrState *s);
 typedef uint8_t *(*NtrMapMemory)(uint32_t address, size_t size);
 typedef void (*NtrWaitInterrupt)(unsigned clear, uint32_t mask);
 typedef unsigned (*NtrWriteIo)(uint32_t address, unsigned width, uint32_t value);
+typedef void (*NtrSoundCommands)(NtrState *s, uint32_t commands);
 
 typedef struct {
     uint32_t id, base, size, bss, init_begin, init_end;
@@ -81,6 +82,7 @@ typedef struct {
 typedef struct {
     NtrCardBackup *card_backup;
     uint32_t sound_work;
+    NtrSoundCommands sound_commands;
     unsigned sound_shared_work_command;
     uint16_t fifo_control;
     uint16_t sync;
@@ -177,6 +179,9 @@ uint32_t ntr_run(uint8_t *ram);
 uint32_t ntr_run_mapped(uint8_t *ram, NtrMapMemory map_memory);
 uint32_t ntr_run_mapped_rom(uint8_t *ram, NtrMapMemory map_memory, const char *rom_path);
 uint32_t ntr_run_host(uint8_t *ram, NtrMapMemory map_memory, NtrWaitInterrupt wait_interrupt);
+uint32_t ntr_run_host_io_sound(uint8_t *ram, NtrMapMemory map_memory,
+                               NtrWaitInterrupt wait_interrupt, NtrWriteIo write_io,
+                               NtrSoundCommands sound_commands);
 uint32_t ntr_run_host_io(uint8_t *ram, NtrMapMemory map_memory, NtrWaitInterrupt wait_interrupt,
                         NtrWriteIo write_io);
 

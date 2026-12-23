@@ -10,6 +10,7 @@ inline constexpr std::string_view runtime_h = R"NTR_ASSET(@RUNTIME_H@)NTR_ASSET"
 inline constexpr std::string_view runtime_c = R"NTR_ASSET(@RUNTIME_C@)NTR_ASSET";
 inline constexpr std::string_view arm_c = R"NTR_ASSET(@ARM_C@)NTR_ASSET";
 inline constexpr std::string_view fs_c = R"NTR_ASSET(@FS_C@)NTR_ASSET";
+inline constexpr std::string_view sound_c = R"NTR_ASSET(@SOUND_C@)NTR_ASSET";
 inline constexpr std::string_view main_c = R"NTR_ASSET(@MAIN_C@)NTR_ASSET";
 inline constexpr std::string_view meson = R"NTR_ASSET(@GENERATED_MESON@)NTR_ASSET";
 inline constexpr std::string_view libntr_wrap = R"NTR_ASSET(@LIBNTR_WRAP@)NTR_ASSET";
