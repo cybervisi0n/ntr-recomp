@@ -835,8 +835,11 @@ static void cartridge_begin(NtrState *s)
         const uint8_t *cmd = cart->registers + CARD_COMMAND;
         switch (cmd[0]) {
         case 0xb7: { /* Read data from the cartridge. */
-            const uint32_t offset = (uint32_t)cmd[1] << 24 | (uint32_t)cmd[2] << 16 |
-                                    (uint32_t)cmd[3] << 8 | cmd[4];
+            uint32_t offset = (uint32_t)cmd[1] << 24 | (uint32_t)cmd[2] << 16 |
+                              (uint32_t)cmd[3] << 8 | cmd[4];
+            /* In data mode the first 32 KiB alias the 512-byte block at 0x8000. */
+            if (offset < 0x8000)
+                offset = 0x8000 + (offset & 0x1ff);
             cart->block_size = length == 7 ? 4 : length ? 0x100u << length : 0;
             if (cart->block_size)
                 cartridge_read(s, offset, cart->block, cart->block_size);
