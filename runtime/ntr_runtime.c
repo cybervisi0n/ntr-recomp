@@ -17,6 +17,9 @@ _Noreturn void ntr_fault(NtrState *s, const char *reason, uint32_t detail)
 
 static uint8_t *mapped_pointer(NtrState *s, uint32_t addr, size_t size)
 {
+    /* NitroSDK versions use both mirrors of the shared system-work page. */
+    if (addr >= 0x02fff000u && addr < 0x03000000u)
+        addr -= 0x00800000u;
     for (size_t i = 0; i < s->region_count; ++i) {
         const NtrRegion *region = &s->regions[i];
         if (addr >= region->base && addr - region->base < region->size &&
@@ -67,8 +70,12 @@ void ntr_jump(NtrState *s, uint32_t target, int mode)
 enum { MODE_USER = 0x10, MODE_FIQ = 0x11, MODE_SYSTEM = 0x1f };
 enum {
     IRQ_MASTER_ENABLE = 0x04000208, IRQ_ENABLE = 0x04000210, IRQ_FLAGS = 0x04000214,
+    VRAM_CONTROL_BASE = 0x04000240, VRAM_CONTROL_END = 0x0400024a,
     DISPLAY_STATUS = 0x04000004, VBLANK_STATUS_IRQ = 1 << 3, IRQ_VBLANK = 1,
     IRQ_PXI_RECV = 1 << 18,
+    IRQ_CARD_COMPLETE = 1 << 19,
+    CARD_REG_BASE = 0x040001a0, CARD_DATA = 0x04100010,
+    CARD_CONTROL = 4, CARD_COMMAND = 8, CARD_READY = 1 << 23,
     /* A fallback for guests polling IRQ state, since a host VBlank can block
        for a full rendered frame. Allow useful guest work before that wait. */
     POLLED_VBLANK_DISPATCHES = 256 * 1024
@@ -216,17 +223,25 @@ unsigned ntr_cp15_transfer(NtrState *s, uint32_t word)
         return 0;
     /* Host memory is coherent, so these cache maintenance operations require
        no synchronization with an emulated cache. */
-    if (!read && (address == 0x70005 || address == 0x70025 ||
+    if (!read && (address == 0x70005 || address == 0x70006 || address == 0x70025 ||
                   address == 0x70007 || address == 0x7008a ||
                   address == 0x7002e || address == 0x7000e))
         return 1;
     if (!s->cp15)
         return 0;
     uint32_t *reg;
-    if ((address & ~0x60u) == 0x50000)
+    if (address == 0x10000)
+        reg = &s->cp15->control;
+    else if ((address & ~0x20u) == 0x20000)
+        reg = &s->cp15->cacheability[(address >> 5) & 1];
+    else if (address == 0x30000)
+        reg = &s->cp15->write_buffer;
+    else if ((address & ~0x60u) == 0x50000)
         reg = &s->cp15->permissions[(address >> 5) & 3];
     else if ((address & ~7u) == 0x60000)
         reg = &s->cp15->protection_regions[address & 7];
+    else if ((address & ~0x20u) == 0x90001)
+        reg = &s->cp15->tcm_regions[(address >> 5) & 1];
     else
         return 0;
     if (read)
@@ -604,6 +619,7 @@ enum {
     CARD_BACKUP_INIT = 0, CARD_BACKUP_ACK = 1, CARD_BACKUP_IDENTIFY = 2,
     CARD_BACKUP_READ = 6, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
     CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001,
+    CARD_BACKUP_TYPE_FLASH_2MBIT = 0x1202,
     CARD_BACKUP_COMMAND_SIZE = 32,
     CARD_BACKUP_SUCCESS = 0, CARD_BACKUP_MISMATCH = 1,
     CARD_BACKUP_INVALID_PARAM = 2, CARD_BACKUP_UNSUPPORTED = 3
@@ -630,6 +646,7 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
         switch (type) {
         case CARD_BACKUP_TYPE_EEPROM_4KBIT: backup->capacity = 512; break;
         case CARD_BACKUP_TYPE_EEPROM_512KBIT: backup->capacity = 65536; break;
+        case CARD_BACKUP_TYPE_FLASH_2MBIT: backup->capacity = 0x40000; break;
         default: backup->capacity = 0; break;
         }
         return backup->capacity ? CARD_BACKUP_SUCCESS : CARD_BACKUP_UNSUPPORTED;
@@ -649,12 +666,12 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
         return CARD_BACKUP_INVALID_PARAM;
 
     uint8_t *memory = ntr_ptr(s, address, size);
-    uint8_t *eeprom = backup->bytes + offset;
+    uint8_t *storage = backup->bytes + offset;
     if (read)
-        memcpy(memory, eeprom, size);
+        memcpy(memory, storage, size);
     else if (request == CARD_BACKUP_PROGRAM)
-        memcpy(eeprom, memory, size);
-    else if (memcmp(eeprom, memory, size))
+        memcpy(storage, memory, size);
+    else if (memcmp(storage, memory, size))
         return CARD_BACKUP_MISMATCH;
     return CARD_BACKUP_SUCCESS;
 }
@@ -803,6 +820,60 @@ static bool pxi_has_input(const NtrPxi *pxi)
     return pxi->reply || pxi->touch_samples_pending;
 }
 
+static void cartridge_read(NtrState *s, uint32_t offset, uint8_t *dest, uint32_t size);
+
+static void cartridge_begin(NtrState *s)
+{
+    NtrCartridge *cart = s->cartridge;
+    uint8_t *control_reg = cart->registers + CARD_CONTROL;
+    const uint32_t control = (uint32_t)read_little(control_reg, 4);
+    const uint32_t busy = UINT32_C(1) << 31;
+    const unsigned length = (control >> 24) & 7;
+    cart->block_pos = 0;
+    cart->block_size = 0;
+    if (control & busy) {
+        const uint8_t *cmd = cart->registers + CARD_COMMAND;
+        switch (cmd[0]) {
+        case 0xb7: { /* Read data from the cartridge. */
+            const uint32_t offset = (uint32_t)cmd[1] << 24 | (uint32_t)cmd[2] << 16 |
+                                    (uint32_t)cmd[3] << 8 | cmd[4];
+            cart->block_size = length == 7 ? 4 : length ? 0x100u << length : 0;
+            if (cart->block_size)
+                cartridge_read(s, offset, cart->block, cart->block_size);
+            break;
+        }
+        case 0xb8: /* Read chip ID. */
+            cart->block_size = 4;
+            write_little(cart->block, 4, cart->chip_id);
+            break;
+        default:
+            ntr_fault(s, "unsupported cartridge command", cmd[0]);
+        }
+    }
+    write_little(control_reg, 4, cart->block_size ? control | busy | CARD_READY
+                                                : control & ~(busy | CARD_READY));
+    if (cart->block_size && s->dma)
+        for (unsigned channel = 0; channel < DMA_CHANNEL_COUNT; ++channel)
+            run_dma(s, channel, 5);
+}
+
+static uint32_t cartridge_data(NtrState *s)
+{
+    NtrCartridge *cart = s->cartridge;
+    if (cart->block_pos >= cart->block_size)
+        return 0;
+    const uint32_t value = (uint32_t)read_little(cart->block + cart->block_pos, 4);
+    cart->block_pos += 4;
+    if (cart->block_pos == cart->block_size) {
+        uint8_t *control_reg = cart->registers + CARD_CONTROL;
+        const uint32_t control = (uint32_t)read_little(control_reg, 4);
+        write_little(control_reg, 4, control & ~((UINT32_C(1) << 31) | CARD_READY));
+        if (read_little(cart->registers, 2) & 0x4000)
+            s->irq_pending |= IRQ_CARD_COMPLETE;
+    }
+    return value;
+}
+
 uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_load)
 {
     if (width == 2 && (addr & 1))
@@ -812,7 +883,13 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
     const uint32_t dma_offset = aligned - DMA_BASE;
     const uint32_t timer_offset = aligned - TIMER_BASE;
     uint32_t value;
-    if (s->pxi && aligned == PXI_SYNC && width == 2) {
+    const uint32_t card_offset = aligned - CARD_REG_BASE;
+    if (s->cartridge && s->cartridge->chip_id && aligned == CARD_DATA && width == 4) {
+        value = cartridge_data(s);
+    } else if (s->cartridge && s->cartridge->chip_id &&
+               card_offset <= sizeof(s->cartridge->registers) - width) {
+        value = (uint32_t)read_little(s->cartridge->registers + card_offset, width);
+    } else if (s->pxi && aligned == PXI_SYNC && width == 2) {
         value = s->pxi->sync | s->pxi->peer_sync;
     } else if (s->pxi && aligned == PXI_FIFO_CONTROL && width == 2) {
         value = s->pxi->fifo_control | 1u | (pxi_has_input(s->pxi) ? 0 : 0x0100);
@@ -825,6 +902,10 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
         }
     } else if (aligned == IRQ_MASTER_ENABLE && width == 4) {
         value = (uint32_t)read_little(ntr_ptr(s, aligned, 2), 2);
+    } else if (width > 1 && aligned >= VRAM_CONTROL_BASE && aligned <= VRAM_CONTROL_END - width) {
+        value = 0;
+        for (unsigned i = 0; i < width; ++i)
+            value |= ntr_load(s, aligned + i, 1, 0) << (i * 8);
     } else if (s->irq_vector && aligned - IRQ_FLAGS <= 4 - width) {
         const uint32_t mask = UINT32_MAX >> (32 - width * 8);
         value = (s->irq_pending >> ((aligned - IRQ_FLAGS) * 8)) & mask;
@@ -866,7 +947,13 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
     const uint32_t math_offset = aligned - MATH_BASE;
     const uint32_t dma_offset = aligned - DMA_BASE;
     const uint32_t timer_offset = aligned - TIMER_BASE;
-    if (s->pxi && aligned == PXI_SYNC && width == 2) {
+    const uint32_t card_offset = aligned - CARD_REG_BASE;
+    if (s->cartridge && s->cartridge->chip_id &&
+        card_offset <= sizeof(s->cartridge->registers) - width) {
+        write_little(s->cartridge->registers + card_offset, width, value);
+        if (card_offset < CARD_COMMAND && card_offset + width == CARD_COMMAND)
+            cartridge_begin(s);
+    } else if (s->pxi && aligned == PXI_SYNC && width == 2) {
         s->pxi->sync = value & 0x4f00u;
         /* The ARM7 SDK advances its countdown after the ARM9 echoes each value. */
         if (s->pxi->peer_sync && ((value >> 8) & 15) == s->pxi->peer_sync)
@@ -877,6 +964,9 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
         pxi_send(s, value);
     } else if (aligned == IRQ_MASTER_ENABLE && width == 4) {
         write_little(ntr_ptr(s, aligned, 2), 2, value);
+    } else if (width > 1 && aligned >= VRAM_CONTROL_BASE && aligned <= VRAM_CONTROL_END - width) {
+        for (unsigned i = 0; i < width; ++i)
+            ntr_store(s, aligned + i, 1, value >> (i * 8));
     } else if (s->irq_vector && aligned - IRQ_FLAGS <= 4 - width) {
         const uint32_t mask = UINT32_MAX >> (32 - width * 8);
         s->irq_pending &= ~((value & mask) << ((aligned - IRQ_FLAGS) * 8));
@@ -1029,10 +1119,8 @@ void ntr_execute(NtrState *s)
     }
 }
 
-void ntr_card_read(NtrState *s, uint32_t offset, uint32_t dest, uint32_t size)
+static void cartridge_read(NtrState *s, uint32_t offset, uint8_t *dest, uint32_t size)
 {
-    if (!size)
-        return;
     NtrCartridge *cart = s->cartridge;
     if (!cart || !cart->path || !*cart->path)
         ntr_fault(s, "cartridge path is unavailable", offset);
@@ -1053,8 +1141,14 @@ void ntr_card_read(NtrState *s, uint32_t offset, uint32_t dest, uint32_t size)
         ntr_fault(s, "cartridge read extends past end of image", offset);
     if (fseek(cart->stream, (long)offset, SEEK_SET) != 0)
         ntr_fault(s, "could not seek in cartridge image", offset);
-    if (fread(ntr_ptr(s, dest, size), 1, size, cart->stream) != size)
+    if (fread(dest, 1, size, cart->stream) != size)
         ntr_fault(s, "short cartridge read", offset);
+}
+
+void ntr_card_read(NtrState *s, uint32_t offset, uint32_t dest, uint32_t size)
+{
+    if (size)
+        cartridge_read(s, offset, ntr_ptr(s, dest, size), size);
 }
 
 void ntr_card_read_async(NtrState *s, uint32_t offset, uint32_t dest, uint32_t size)

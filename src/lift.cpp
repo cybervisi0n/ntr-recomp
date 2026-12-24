@@ -120,8 +120,18 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
     }
     if ((word & 0x0fff0fff) == 0x0e070f90)
         return ins({"ntr_halt(s);"});
-    if (rd != 15 && ((word & 0x0fef0f9fu) == 0x0e050f10u ||
-                     (word & 0x0fef0ff8u) == 0x0e060f10u))
+    const auto cp15_operation = word & 0x0fff0fffu;
+    const auto cp15_register = word & 0x0fef0fffu;
+    if (rd != 15 && (cp15_register == 0x0e010f10u ||
+                     (cp15_register & ~0x20u) == 0x0e020f10u ||
+                     cp15_register == 0x0e030f10u ||
+                     (word & 0x0fef0f9fu) == 0x0e050f10u ||
+                     (word & 0x0fef0ff8u) == 0x0e060f10u ||
+                     (cp15_register & ~0x20u) == 0x0e090f11u ||
+                     cp15_operation == 0x0e070f15u || cp15_operation == 0x0e070f16u ||
+                     cp15_operation == 0x0e070f35u ||
+                     cp15_operation == 0x0e070f17u || cp15_operation == 0x0e070f9au ||
+                     cp15_operation == 0x0e070f3eu || cp15_operation == 0x0e070f1eu))
         return ins({std::format("if (!ntr_cp15_transfer(s, {})) "
                                 "ntr_fault(s, \"unsupported CP15 transfer\", {});",
                                 literal(word), literal(word))});

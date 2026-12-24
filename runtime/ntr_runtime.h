@@ -48,6 +48,9 @@ typedef struct {
     const char *path;
     FILE *stream;
     uint64_t size;
+    uint32_t chip_id;
+    unsigned block_pos, block_size;
+    uint8_t registers[16], block[0x4000];
 } NtrCartridge;
 
 typedef struct {
@@ -59,6 +62,7 @@ typedef struct {
 } NtrDma;
 
 typedef struct {
+    uint32_t control, cacheability[2], write_buffer, tcm_regions[2];
     uint32_t permissions[4], protection_regions[8];
 } NtrCp15;
 
@@ -73,7 +77,7 @@ typedef struct {
 } NtrTimers;
 
 typedef struct {
-    uint8_t bytes[65536];
+    uint8_t bytes[0x40000];
     uint32_t command;
     unsigned awaiting_command_address;
     uint32_t capacity;

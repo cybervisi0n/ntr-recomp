@@ -19,6 +19,7 @@
 #include <nitro/spi/ARM9/tp.h>
 #include <simulator/drawmsg.h>
 #include <simulator/sim.h>
+#include <simulator/sim_g3_c_bridge.h>
 
 static uint8_t *map_memory(uint32_t address, size_t size)
 {
@@ -32,7 +33,10 @@ static uint8_t *map_memory(uint32_t address, size_t size)
 #define REGION(base, object) {base, sizeof(object), &(object)}
 #define REGISTER(name, object) REGION(0x04000000u + REG_##name##_OFFSET, object)
 #define DISPLAY_PAIR(name) REGISTER(name, s_reg_G2_##name), REGISTER(DB_##name, s_reg_G2S_DB_##name)
+#define G3_TABLE(name, index) REGISTER(name##_##index, s_reg_G3X_##name##_##index)
         REGISTER(DISPCNT, s_reg_GX_DISPCNT),
+        REGISTER(DISPCAPCNT, s_reg_GX_DISPCAPCNT),
+        REGISTER(DISP_MMEM_FIFO, s_reg_GX_DISP_MMEM_FIFO),
         REGISTER(DISPSTAT, s_reg_GX_DISPSTAT),
         REGISTER(VCOUNT, s_reg_GX_VCOUNT),
         REGISTER(DB_DISPCNT, s_reg_GXS_DB_DISPCNT),
@@ -80,12 +84,20 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         REGISTER(VRAMCNT_H, s_reg_GX_VRAMCNT_H),
         REGISTER(VRAMCNT_I, s_reg_GX_VRAMCNT_I),
         REGISTER(DISP3DCNT, s_reg_G3X_DISP3DCNT),
+        G3_TABLE(EDGE_COLOR, 0), G3_TABLE(EDGE_COLOR, 1),
+        G3_TABLE(EDGE_COLOR, 2), G3_TABLE(EDGE_COLOR, 3),
         REGISTER(ALPHA_TEST_REF, s_reg_G3X_ALPHA_TEST_REF),
         REGISTER(CLEAR_COLOR, s_reg_G3X_CLEAR_COLOR),
         REGISTER(CLEAR_DEPTH, s_reg_G3X_CLEAR_DEPTH),
         REGISTER(CLRIMAGE_OFFSET, s_reg_G3X_CLRIMAGE_OFFSET),
         REGISTER(FOG_COLOR, s_reg_G3X_FOG_COLOR),
         REGISTER(FOG_OFFSET, s_reg_G3X_FOG_OFFSET),
+        G3_TABLE(FOG_TABLE, 0), G3_TABLE(FOG_TABLE, 1), G3_TABLE(FOG_TABLE, 2), G3_TABLE(FOG_TABLE, 3),
+        G3_TABLE(FOG_TABLE, 4), G3_TABLE(FOG_TABLE, 5), G3_TABLE(FOG_TABLE, 6), G3_TABLE(FOG_TABLE, 7),
+        G3_TABLE(TOON_TABLE, 0), G3_TABLE(TOON_TABLE, 1), G3_TABLE(TOON_TABLE, 2), G3_TABLE(TOON_TABLE, 3),
+        G3_TABLE(TOON_TABLE, 4), G3_TABLE(TOON_TABLE, 5), G3_TABLE(TOON_TABLE, 6), G3_TABLE(TOON_TABLE, 7),
+        G3_TABLE(TOON_TABLE, 8), G3_TABLE(TOON_TABLE, 9), G3_TABLE(TOON_TABLE, 10), G3_TABLE(TOON_TABLE, 11),
+        G3_TABLE(TOON_TABLE, 12), G3_TABLE(TOON_TABLE, 13), G3_TABLE(TOON_TABLE, 14), G3_TABLE(TOON_TABLE, 15),
         REGISTER(GXSTAT, s_reg_G3X_GXSTAT),
         REGISTER(DISP_1DOT_DEPTH, s_reg_G3X_DISP_1DOT_DEPTH),
         REGISTER(EXMEMCNT, s_reg_MI_EXMEMCNT),
@@ -109,6 +121,7 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         REGION(0x07000400u, s_HW_DB_OAM),
 #undef REGISTER
 #undef DISPLAY_PAIR
+#undef G3_TABLE
 #undef REGION
     };
     if (address >= 0x027ff000u && address < 0x02800000u && size <= 0x02800000u - address)
@@ -278,8 +291,35 @@ static unsigned write_io(uint32_t address, unsigned width, uint32_t value)
     };
     static uint32_t packed, packed_params[32], direct_params[32];
     static unsigned packed_left, packed_count, direct_op, direct_count;
+    if (width == 1 && address >= 0x04000240u && address <= 0x04000246u) {
+        *map_memory(address, 1) = (uint8_t)value;
+        const unsigned mode = 0x87;
+        const unsigned textures = ((s_reg_GX_VRAMCNT_A & mode) == 0x83 ? GX_VRAM_A : 0) |
+                                  ((s_reg_GX_VRAMCNT_B & mode) == 0x83 ? GX_VRAM_B : 0) |
+                                  ((s_reg_GX_VRAMCNT_C & mode) == 0x83 ? GX_VRAM_C : 0) |
+                                  ((s_reg_GX_VRAMCNT_D & mode) == 0x83 ? GX_VRAM_D : 0);
+        const unsigned palettes = ((s_reg_GX_VRAMCNT_E & mode) == 0x83 ? GX_VRAM_E : 0) |
+                                  ((s_reg_GX_VRAMCNT_F & mode) == 0x83 ? GX_VRAM_F : 0) |
+                                  ((s_reg_GX_VRAMCNT_G & mode) == 0x83 ? GX_VRAM_G : 0);
+        SIM_G3_SetVramTex((GXVRamTex)textures);
+        SIM_G3_SetVramTexPltt((GXVRamTexPltt)palettes);
+        return 1;
+    }
     if (width != 4)
         return 0;
+    switch (address) {
+    case 0x0400004cu: case 0x0400104cu: /* MOSAIC */
+    case 0x04000054u: case 0x04001054u: /* BLDY */
+    case 0x04000060u:                     /* DISP3DCNT */
+        /* SDK DMA clears can include the reserved upper halfword. */
+        *(volatile uint16_t *)map_memory(address, 2) = (uint16_t)value;
+        return 1;
+    case 0x04000058u: case 0x04001058u:
+    case 0x0400005cu: case 0x0400105cu:
+    case 0x0400006cu: case 0x0400106cu:
+    case 0x04001004u: case 0x04001060u: case 0x04001064u: case 0x04001068u:
+        return 1; /* Reserved display register slots. */
+    }
     if (address >= 0x04000400u && address < 0x04000440u) {
         if (!packed_left) {
             packed = value;

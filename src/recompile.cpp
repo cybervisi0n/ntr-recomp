@@ -389,6 +389,11 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "            ntr_store(&state, 0x027fff8cu, 4, 0x33c0u);\n";
     if (options.legacy_card_backup)
         out << "            ntr_init_legacy_card(&state, &card_backup);\n";
+    if (options.cartridge_chip_id)
+        out << std::format("            cartridge.chip_id = {}u;\n"
+                           "            ntr_store(&state, 0x027ffc00u, 4, cartridge.chip_id);\n"
+                           "            ntr_store(&state, 0x027ffc40u, 2, 1u);\n",
+                           address(options.cartridge_chip_id));
     out << "        }\n"
            "    }\n";
     if (dtcm_windows.size() == 1 && layout.irq_entry)

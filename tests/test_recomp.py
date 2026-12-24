@@ -561,11 +561,11 @@ int main(void)
         self.run_native(output, "return x;", 11)
 
     def test_strict_unsupported_instruction_leaves_no_output(self):
-        make_rom(self.rom, words(0xee110f10, 0xe12fff1e))
+        make_rom(self.rom, words(0xee100f10, 0xe12fff1e))  # MRC p15, 0, r0, c0, c0, 0
         output = self.directory / "native"
         result = command(self.rom, "--output", output, "--strict", check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unsupported instruction 0xee110f10", result.stderr)
+        self.assertIn("unsupported instruction 0xee100f10", result.stderr)
         self.assertFalse(output.exists())
 
 

@@ -150,6 +150,8 @@ void process_rom(int argc, char** argv, int start, bool recompile)
                            rom.base == 0x02000000u && rom.entry == 0x02000800u;
     const bool scribblenauts_bsle = rom.game_code == "BSLE" && sdk_version == 0x04027537u &&
                                    rom.entry == 0x02000800u && application_entry == 0x02000c68u;
+    const bool super_scribblenauts_bh2e = rom.game_code == "BH2E" && sdk_version == 0x05047531u &&
+                                         rom.entry == 0x02000800u && application_entry == 0x02000c78u;
     if (sdk_version && (*sdk_version >> 16) == 0x0402)
         options.sound_shared_work_command = 29;
     if (!options.entry)
@@ -210,6 +212,14 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         // crt0 calls for floating-point state, system setup, and constructors.
         options.startup_calls = {0x0204cf80u, 0x020163b0u, 0x0200adbcu};
         options.legacy_card_backup = true;
+    }
+    if (super_scribblenauts_bh2e && options.entry == application_entry) {
+        // Configure CP15, initialize the SDK and heap, then run static constructors.
+        options.startup_calls = {0x02000a78u, 0x020ded40u, 0x0216e330u};
+        options.cartridge_chip_id = 0x00001fc2u; // Standard 32 MiB NTR cartridge.
+        options.legacy_card_backup = true;
+        if (!explicit_catalog)
+            hooks.try_emplace(0x020fa150u, "FS_LoadOverlay");
     }
     const auto overlays = read_overlays(input, rom);
     options.rom_path = fs::absolute(input);
