@@ -132,6 +132,8 @@ NTR_NORETURN void ntr_fault(NtrState *s, const char *reason, uint32_t detail);
 uint8_t *ntr_ptr(NtrState *s, uint32_t addr, size_t size);
 void ntr_mem_copy(NtrState *s, uint32_t source, uint32_t dest, uint32_t size, unsigned width);
 void ntr_mem_fill(NtrState *s, uint32_t value, uint32_t dest, uint32_t size, unsigned width);
+unsigned ntr_text_bg_palette(uint32_t display, const uint16_t control[4], const uint8_t *vram,
+                             const uint8_t *bank, uint16_t colors[256]);
 unsigned ntr_condition(const NtrState *s, unsigned cond);
 void ntr_jump(NtrState *s, uint32_t target, int mode);
 uint32_t ntr_mrs(NtrState *s, unsigned saved);

@@ -228,7 +228,20 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
         memcpy(sub_saved, s_HW_DB_OBJ_PLTT, sizeof(sub_saved));
         memcpy(s_HW_DB_OBJ_PLTT, sub_palette, sizeof(sub_saved));
     }
+    /* Bank E holds all four extended BG slots contiguously. Keep the guest's
+       palette intact outside the frame presented to libntr. */
+    const uint16_t control[] = {s_reg_G2_BG0CNT, s_reg_G2_BG1CNT, s_reg_G2_BG2CNT, s_reg_G2_BG3CNT};
+    uint16_t bg_saved[256], colors[256];
+    uint8_t *bank_e = (uint8_t *)HW_LCDC_VRAM_E;
+    const unsigned use_bg = s_SIM_GXBgExtPltt == GX_VRAM_BGEXTPLTT_0123_E &&
+        ntr_text_bg_palette(s_reg_GX_DISPCNT, control, s_HW_BG_VRAM, bank_e, colors);
+    if (use_bg) {
+        memcpy(bg_saved, bank_e, sizeof(bg_saved));
+        memcpy(bank_e, colors, sizeof(colors));
+    }
     OS_WaitIrq(clear != 0, mask);
+    if (use_bg)
+        memcpy(bank_e, bg_saved, sizeof(bg_saved));
     if (main_palette)
         memcpy(s_HW_OBJ_PLTT, main_saved, sizeof(main_saved));
     if (sub_palette)

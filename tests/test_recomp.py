@@ -517,6 +517,51 @@ int main(int argc, char **argv)
         command(self.rom, "-o", output, "--strict")
         self.run_native(output, "return x;", 123)
 
+    def test_extended_text_backgrounds_share_only_compatible_colors(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "palette.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint8_t vram[0x80000], bank[0x8000];
+
+int main(void)
+{
+    /* 3D BG0, text BG1 and BG3. BG1 uses the second screen block of a wide map. */
+    const uint32_t display = 0x40000b08;
+    uint16_t control[4] = {0x80, 0x5084, 0, 0x1280};
+    uint16_t colors[256];
+    vram[0x8800] = 1;
+    vram[0x8801] = 0x20; /* BG1, tile 1, palette 2 */
+    vram[0x4000 + 64] = 7;
+    vram[0x9000] = 2;
+    vram[2 * 64] = 8;
+    bank[0x2000 + 2 * 512 + 7 * 2] = 11;
+    bank[0x6000 + 8 * 2] = 22;
+    assert(ntr_text_bg_palette(display, control, vram, bank, colors));
+    assert(colors[7] == 11 && colors[8] == 22);
+    assert(!ntr_text_bg_palette(display & ~(1u << 30), control, vram, bank, colors));
+
+    /* A conflicting index must leave the guest palette alone. */
+    vram[2 * 64] = 7;
+    bank[0x6000 + 7 * 2] = 33;
+    assert(!ntr_text_bg_palette(display, control, vram, bank, colors));
+    assert(bank[7 * 2] == 0);
+    bank[0x6000 + 7 * 2] = 11;
+    assert(ntr_text_bg_palette(display, control, vram, bank, colors));
+    assert(colors[7] == 11);
+    return 0;
+}
+""")
+        binary = self.directory / ("palette.exe" if os.name == "nt" else "palette")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
     def test_touch_fifo_delivers_requested_samples_per_frame(self):
         make_rom(self.rom, words(0xe12fff1e))
         output = self.directory / "native"
