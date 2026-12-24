@@ -402,6 +402,54 @@ meson.override_dependency('NitroSDK', declare_dependency())
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cartridge read extends past end of image", result.stderr)
 
+    def test_card_data_command_mirrors_low_addresses(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        with self.rom.open("r+b") as rom:
+            rom.seek(0x1004)
+            rom.write(words(11))
+            rom.seek(0x8000)
+            rom.write(words(22, 33))
+            rom.seek(0x81fc)
+            rom.write(words(44, 55))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "card.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint32_t read_word(NtrState *s, uint32_t offset)
+{
+    ntr_store(s, 0x040001a8, 1, 0xb7);
+    for (unsigned i = 0; i < 4; ++i)
+        ntr_store(s, 0x040001a9 + i, 1, offset >> (24 - 8 * i));
+    ntr_store(s, 0x040001a4, 4, 0x87000000u); /* Start a four-byte transfer. */
+    return ntr_load(s, 0x04100010, 4, 0);
+}
+
+int main(int argc, char **argv)
+{
+    assert(argc == 2);
+    uint8_t ram[4];
+    NtrCartridge cart = {.path = argv[1], .chip_id = 1};
+    NtrState s = {.ram = ram, .cartridge = &cart};
+    assert(read_word(&s, 0) == 22);
+    assert(read_word(&s, 0x1004) == 33);
+    assert(read_word(&s, 0x7ffc) == 44);
+    assert(read_word(&s, 0x8000) == 22);
+    assert(read_word(&s, 0x8200) == 55);
+    ntr_card_read(&s, 0x1004, NTR_RAM_BASE, 4);
+    assert(ntr_load(&s, NTR_RAM_BASE, 4, 0) == 11);
+    fclose(cart.stream);
+    return 0;
+}
+""")
+        binary = self.directory / ("card.exe" if os.name == "nt" else "card")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary, self.rom], check=True, timeout=10)
+
     def test_async_card_hook_calls_guest_callback_with_argument(self):
         hook = words(0xe3a0004d, 0xe12fff1e)
         callback = RAM_BASE + 0x44
@@ -468,6 +516,51 @@ meson.override_dependency('NitroSDK', declare_dependency())
         output = self.directory / "native"
         command(self.rom, "-o", output, "--strict")
         self.run_native(output, "return x;", 123)
+
+    def test_extended_text_backgrounds_share_only_compatible_colors(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "palette.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint8_t vram[0x80000], bank[0x8000];
+
+int main(void)
+{
+    /* 3D BG0, text BG1 and BG3. BG1 uses the second screen block of a wide map. */
+    const uint32_t display = 0x40000b08;
+    uint16_t control[4] = {0x80, 0x5084, 0, 0x1280};
+    uint16_t colors[256];
+    vram[0x8800] = 1;
+    vram[0x8801] = 0x20; /* BG1, tile 1, palette 2 */
+    vram[0x4000 + 64] = 7;
+    vram[0x9000] = 2;
+    vram[2 * 64] = 8;
+    bank[0x2000 + 2 * 512 + 7 * 2] = 11;
+    bank[0x6000 + 8 * 2] = 22;
+    assert(ntr_text_bg_palette(display, control, vram, bank, colors));
+    assert(colors[7] == 11 && colors[8] == 22);
+    assert(!ntr_text_bg_palette(display & ~(1u << 30), control, vram, bank, colors));
+
+    /* A conflicting index must leave the guest palette alone. */
+    vram[2 * 64] = 7;
+    bank[0x6000 + 7 * 2] = 33;
+    assert(!ntr_text_bg_palette(display, control, vram, bank, colors));
+    assert(bank[7 * 2] == 0);
+    bank[0x6000 + 7 * 2] = 11;
+    assert(ntr_text_bg_palette(display, control, vram, bank, colors));
+    assert(colors[7] == 11);
+    return 0;
+}
+""")
+        binary = self.directory / ("palette.exe" if os.name == "nt" else "palette")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
 
     def test_touch_fifo_delivers_requested_samples_per_frame(self):
         make_rom(self.rom, words(0xe12fff1e))

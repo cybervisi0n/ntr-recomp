@@ -23,7 +23,17 @@ lifted_dep = declare_dependency(
 )
 meson.override_dependency('ntr-generated', lifted_dep)
 
+# The simulator also writes the hardware channel registers using channel
+# offsets. Give these references separate backing storage on host builds.
+channel_args = []
+if get_option('build_target') in ['win64', 'linux']
+    foreach reg : ['CNT', 'CNT_VOL_16', 'CNT_VOL', 'CNT_PAN', 'TMR']
+        channel_args += ['-Wl,--wrap=s_reg_SND_SOUND0' + reg]
+    endforeach
+endif
+
 executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c',
     dependencies: lifted_dep,
+    link_args: channel_args,
     link_language: 'cpp',
 )

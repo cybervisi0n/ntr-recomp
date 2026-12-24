@@ -18,6 +18,17 @@ void SND_StopUnlockedChannel7(u32 channels, u32 flags);
 extern int sMasterPan;
 extern u8 sOrgPan[SND_CHANNEL_NUM];
 
+/* libntr's sequencer applies SND_CHANNEL_REG_OFFSET to pointers to individual
+   host registers, which can clobber unrelated registers (including VRAMCNT).
+   Reserve the full stride in elements of each pointer type for those accesses.
+   The actual mixer continues to use s_SIM_sndcnt and s_SIM_sndtmr. */
+enum { CHANNEL_REG_COUNT = SND_CHANNEL_REG_OFFSET(SND_CHANNEL_NUM) };
+volatile u32 __wrap_s_reg_SND_SOUND0CNT[CHANNEL_REG_COUNT];
+volatile u16 __wrap_s_reg_SND_SOUND0CNT_VOL_16[CHANNEL_REG_COUNT];
+volatile u8 __wrap_s_reg_SND_SOUND0CNT_VOL[CHANNEL_REG_COUNT];
+volatile u8 __wrap_s_reg_SND_SOUND0CNT_PAN[CHANNEL_REG_COUNT];
+volatile u16 __wrap_s_reg_SND_SOUND0TMR[CHANNEL_REG_COUNT];
+
 enum {
     COMMAND_WORDS = 6, COMMAND_COUNT = 256, GUEST_BANK_HEADER = 60,
     SDK2_SHARED_WORK_COMMAND = 26,

@@ -470,6 +470,54 @@ static void write_little(volatile uint8_t *bytes, unsigned width, uint64_t value
         bytes[i] = (uint8_t)(value >> (i * 8));
 }
 
+/* The host uses one palette for all main-engine 8bpp text backgrounds.
+   Combine their extended palettes only when every used index has one color. */
+unsigned ntr_text_bg_palette(uint32_t display, const uint16_t control[4], const uint8_t *vram,
+                             const uint8_t *bank, uint16_t colors[256])
+{
+    const unsigned mode = display & 7;
+    if (!(display & (1u << 30)) || mode >= 6)
+        return 0;
+    static const unsigned text_layers[] = {4, 3, 2, 3, 2, 2};
+    const unsigned map_base = ((display >> 27) & 7) << 16;
+    const unsigned char_base = ((display >> 24) & 7) << 16;
+    const unsigned vram_mask = 0x7ffff;
+    bool used[256] = {false};
+    memcpy(colors, bank, 512);
+    for (unsigned bg = 0; bg < text_layers[mode]; ++bg) {
+        const unsigned cnt = control[bg];
+        if (!(display & (0x100u << bg)) || !(cnt & 0x80) || (bg == 0 && (display & 8)))
+            continue;
+        const unsigned slot = bg < 2 && (cnt & 0x2000) ? bg + 2 : bg;
+        const unsigned map = map_base + ((cnt >> 8) & 31) * 2048;
+        const unsigned chars = char_base + ((cnt >> 2) & 15) * 16384;
+        /* A screen block is 32 by 32 tiles. Repeated or flipped tiles use
+           the same colors, so scan each tile/palette pair only once. */
+        const unsigned blocks = (cnt & 0x4000 ? 2 : 1) * (cnt & 0x8000 ? 2 : 1);
+        uint16_t seen[1024] = {0};
+        for (unsigned i = 0; i < blocks * 1024; ++i) {
+            const unsigned entry = (unsigned)read_little(vram + ((map + i * 2) & vram_mask), 2);
+            const unsigned tile = entry & 1023, pal = entry >> 12;
+            if (seen[tile] & (1u << pal))
+                continue;
+            seen[tile] |= 1u << pal;
+            const uint8_t *pixels = vram + ((chars + tile * 64) & vram_mask);
+            const uint8_t *palette = bank + slot * 8192 + pal * 512;
+            for (unsigned p = 0; p < 64; ++p) {
+                const unsigned index = pixels[p];
+                if (!index)
+                    continue;
+                const uint16_t color = (uint16_t)read_little(palette + index * 2, 2);
+                if (used[index] && colors[index] != color)
+                    return 0;
+                used[index] = true;
+                colors[index] = color;
+            }
+        }
+    }
+    return memcmp(colors, bank, 512) != 0;
+}
+
 static void update_timers(NtrState *s)
 {
     NtrTimers *timers = s->timers;
@@ -835,8 +883,11 @@ static void cartridge_begin(NtrState *s)
         const uint8_t *cmd = cart->registers + CARD_COMMAND;
         switch (cmd[0]) {
         case 0xb7: { /* Read data from the cartridge. */
-            const uint32_t offset = (uint32_t)cmd[1] << 24 | (uint32_t)cmd[2] << 16 |
-                                    (uint32_t)cmd[3] << 8 | cmd[4];
+            uint32_t offset = (uint32_t)cmd[1] << 24 | (uint32_t)cmd[2] << 16 |
+                              (uint32_t)cmd[3] << 8 | cmd[4];
+            /* In data mode the first 32 KiB alias the 512-byte block at 0x8000. */
+            if (offset < 0x8000)
+                offset = 0x8000 + (offset & 0x1ff);
             cart->block_size = length == 7 ? 4 : length ? 0x100u << length : 0;
             if (cart->block_size)
                 cartridge_read(s, offset, cart->block, cart->block_size);
