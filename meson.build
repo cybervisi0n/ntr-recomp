@@ -26,10 +26,10 @@ ntr_recomp = executable('ntr-recomp',
   install: true,
 )
 
-python = find_program('python3', required: false)
+python = find_program('python3', 'python', required: false)
 if python.found()
   smoke_env = environment()
   smoke_env.set('NTR_RECOMP', ntr_recomp.full_path())
   test('recompiler', python, args: files('tests/test_recomp.py') + meson.get_compiler('c').cmd_array(),
-    env: smoke_env, depends: ntr_recomp)
+    env: smoke_env, depends: ntr_recomp, timeout: 180)
 endif

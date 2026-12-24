@@ -269,6 +269,23 @@ int main(void)
 
         self.run_native(output, "return x == 4096 ? 8 : 0;", 8)
 
+    @unittest.skipUnless(shutil.which("meson"), "Meson unavailable")
+    def test_generated_project_configures_local_libntr_for_host(self):
+        # Exercise --libntr and the generated build without downloading the SDK.
+        libntr = self.directory / "local libntr"
+        libntr.mkdir()
+        (libntr / "meson.options").write_text("option('build_target', type: 'string')\n")
+        (libntr / "meson.build").write_text("""project('libntr', 'c')
+expected = host_machine.system() == 'windows' ? 'win64' : 'linux'
+assert(get_option('build_target') == expected, 'Wrong libntr build target')
+meson.override_dependency('NitroSDK', declare_dependency())
+""")
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native project"
+        command(self.rom, "--libntr", libntr, "-o", output, "--strict")
+        subprocess.run(["meson", "setup", "--wrap-mode=nodownload", self.directory / "build",
+                        output], check=True)
+
     def test_symbol_map_lifts_indirect_target_and_finds_sdk_hook(self):
         # The branch target comes from guest RAM and lives on another dispatch page.
         entry = words(0xe59f0000, 0xe12fff10, RAM_BASE + 0x401)
