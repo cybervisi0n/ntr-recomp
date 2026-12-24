@@ -7,8 +7,8 @@ This tool was made with AI assistance, however, libntr is not made by AI and the
 ## Windows (x86-64)
 
 From the repository root in PowerShell 7, install the portable MSYS2 environment
-and build with the UCRT64 toolchain. The installer downloads a checksum-verified
-MSYS2 archive, updates the local `msys64` directory and installs the dependencies
+and build with the UCRT64 toolchain. The installer downloads the latest MSYS2
+base archive, updates the local `msys64` directory and installs the dependencies
 for both the recompiler and generated projects.
 
 ```powershell
