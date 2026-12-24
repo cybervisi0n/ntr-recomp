@@ -920,6 +920,9 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
             value = timer_offset % TIMER_SIZE == 0 ? timer->count : timer->control;
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
         value = (uint32_t)read_little(s->math->registers + math_offset, width);
+    } else if (s->wait_interrupt && (aligned & 0xfffff000u) == 0x04004000u) {
+        /* DSi-only configuration registers read as zero on the DS. */
+        value = 0;
     } else if (s->wait_interrupt && aligned >= 0x08000000u && aligned < 0x0a000000u) {
         /* This guest has no Slot-2 cartridge bus connected. */
         value = UINT32_MAX >> (32 - width * 8);

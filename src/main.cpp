@@ -152,7 +152,7 @@ void process_rom(int argc, char** argv, int start, bool recompile)
                                    rom.entry == 0x02000800u && application_entry == 0x02000c68u;
     const bool super_scribblenauts_bh2e = rom.game_code == "BH2E" && sdk_version == 0x05047531u &&
                                          rom.entry == 0x02000800u && application_entry == 0x02000c78u;
-    if (sdk_version && (*sdk_version >> 16) == 0x0402)
+    if (sdk_version && ((*sdk_version >> 16) == 0x0402 || (*sdk_version >> 24) == 5))
         options.sound_shared_work_command = 29;
     if (!options.entry)
         options.entry = application_entry;
