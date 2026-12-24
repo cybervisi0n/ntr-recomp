@@ -29,7 +29,7 @@ The executable is `build_win64/ntr-recomp.exe`. To run it outside MSYS2, use
 
 In the UCRT64 shell, replace the example ROM path with your own and choose
 a new output directory. Meson fetches the pinned libntr revision on first
-setup and selects its `win64` target automatically.
+setup.
 
 ```bash
 ./build_win64/ntr-recomp.exe "/c/roms/My Game.nds" --output build_win64/game
@@ -38,6 +38,12 @@ meson setup build
 meson compile -C build ntr-recompiled-rom
 ./build/ntr-recompiled-rom.exe
 ```
+
+`make win64` sets `-Dbuild_target=win64` for the recompiler. If you build the
+recompiler directly with Meson, pass the same option for Windows. The default
+is `linux`. Generated projects inherit this setting and pass it to libntr.
+You can override it at setup time, for example with
+`meson setup build -Dbuild_target=win64`.
 
 Keep the original ROM in place or set `NTR_ROM` to its new Windows path.
 For a local SDK, pass `--libntr /c/path/to/libntr` when generating the project.

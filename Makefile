@@ -1,7 +1,7 @@
 .PHONY: win64 test-win64 package-win64
 
 win64:
-	meson setup --reconfigure --buildtype=release build_win64
+	meson setup --reconfigure --buildtype=release -Dbuild_target=win64 build_win64
 	meson compile -C build_win64
 
 test-win64: win64

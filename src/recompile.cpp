@@ -664,6 +664,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "ntr_sound.c", assets::sound_c);
     write_file(stage.path() / "ntr_main.c", assets::main_c);
     write_file(stage.path() / "meson.build", assets::meson);
+    write_file(stage.path() / "meson.options", assets::meson_options);
     fs::create_directory(stage.path() / "subprojects");
     write_file(stage.path() / "subprojects/libntr.wrap", assets::libntr_wrap);
     if (!options.libntr.empty())

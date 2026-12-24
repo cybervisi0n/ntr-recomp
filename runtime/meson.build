@@ -1,7 +1,9 @@
-project('ntr-recompiled-rom', 'c', 'cpp', default_options: ['c_std=gnu11'])
+project('ntr-recompiled-rom', 'c', 'cpp',
+    meson_version: '>=1.3.0',
+    default_options: ['c_std=gnu11', 'build_target=@BUILD_TARGET@'])
 
-libntr_target = host_machine.system() == 'windows' ? 'win64' : 'linux'
-subproject('libntr', default_options: ['build_target=' + libntr_target])
+# libntr's build_target option yields to the parent project.
+subproject('libntr')
 libntr = dependency('NitroSDK')
 subdir('overlays')
 
