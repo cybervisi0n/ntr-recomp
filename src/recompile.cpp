@@ -434,6 +434,33 @@ bool path_taken(const fs::path& path)
     return fs::symlink_status(path).type() != fs::file_type::not_found;
 }
 
+void add_local_libntr(const fs::path& checkout, const fs::path& destination)
+{
+    const auto source = fs::canonical(checkout);
+#ifdef _WIN32
+    // A regular Windows account may lack the privilege to create symlinks.
+    std::error_code error;
+    fs::create_directory_symlink(source, destination, error);
+    if (!error)
+        return;
+
+    const auto relative = fs::relative(destination.parent_path(), source);
+    if (!relative.empty() && *relative.begin() != "..")
+        throw std::runtime_error("choose an output directory outside the libntr checkout");
+
+    // Copy the SDK sources only. A checkout can contain its own MSYS2 home.
+    fs::create_directory(destination);
+    for (const auto name : {"meson.build", "meson.options", "LICENSE", "components", "gen",
+                            "include", "libraries", "specfiles", "subprojects", "tools"}) {
+        if (fs::exists(source / name))
+            fs::copy(source / name, destination / name,
+                     fs::copy_options::recursive | fs::copy_options::skip_symlinks);
+    }
+#else
+    fs::create_directory_symlink(source, destination);
+#endif
+}
+
 class Stage {
 public:
     explicit Stage(const fs::path& parent)
@@ -637,10 +664,11 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "ntr_sound.c", assets::sound_c);
     write_file(stage.path() / "ntr_main.c", assets::main_c);
     write_file(stage.path() / "meson.build", assets::meson);
+    write_file(stage.path() / "meson.options", assets::meson_options);
     fs::create_directory(stage.path() / "subprojects");
     write_file(stage.path() / "subprojects/libntr.wrap", assets::libntr_wrap);
     if (!options.libntr.empty())
-        fs::create_directory_symlink(fs::canonical(options.libntr), stage.path() / "subprojects/libntr");
+        add_local_libntr(options.libntr, stage.path() / "subprojects/libntr");
 
     json::array roots;
     for (auto pc : options.roots)
