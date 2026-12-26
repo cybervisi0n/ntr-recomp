@@ -129,8 +129,9 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
                      (word & 0x0fef0ff8u) == 0x0e060f10u ||
                      (cp15_register & ~0x20u) == 0x0e090f11u ||
                      cp15_operation == 0x0e070f15u || cp15_operation == 0x0e070f16u ||
-                     cp15_operation == 0x0e070f35u ||
-                     cp15_operation == 0x0e070f17u || cp15_operation == 0x0e070f9au ||
+                     cp15_operation == 0x0e070f35u || cp15_operation == 0x0e070f36u ||
+                     cp15_operation == 0x0e070f17u || cp15_operation == 0x0e070f3au ||
+                     cp15_operation == 0x0e070f9au ||
                      cp15_operation == 0x0e070f3eu || cp15_operation == 0x0e070f1eu))
         return ins({std::format("if (!ntr_cp15_transfer(s, {})) "
                                 "ntr_fault(s, \"unsupported CP15 transfer\", {});",
@@ -152,6 +153,13 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
         if (rd == 15 || rm == 15)
             return {};
         return ins({std::format("{} = ntr_clz({});", reg(rd), reg(rm))});
+    }
+    if ((word & 0x0ff00090) == 0x01000080) { // SMLAxy
+        const unsigned rs = (word >> 8) & 15;
+        if (rd == 15 || rn == 15 || rm == 15 || rs == 15)
+            return {};
+        return ins({std::format("{} = ntr_smla_halfwords(s, {}, {}, {}, {});",
+                                reg(rn), reg(rm), reg(rs), reg(rd), (word >> 5) & 3)});
     }
     if ((word & 0x0ff0f090) == 0x01600080) { // SMULxy
         const unsigned rs = (word >> 8) & 15;

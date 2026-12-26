@@ -72,7 +72,7 @@ enum {
     IRQ_MASTER_ENABLE = 0x04000208, IRQ_ENABLE = 0x04000210, IRQ_FLAGS = 0x04000214,
     VRAM_CONTROL_BASE = 0x04000240, VRAM_CONTROL_END = 0x0400024a,
     DISPLAY_STATUS = 0x04000004, VBLANK_STATUS_IRQ = 1 << 3, IRQ_VBLANK = 1,
-    IRQ_PXI_RECV = 1 << 18,
+    IRQ_PXI_RECV = 1 << 18, IRQ_GX_FIFO = 1 << 21, GX_STATUS = 0x04000600,
     IRQ_CARD_COMPLETE = 1 << 19,
     CARD_REG_BASE = 0x040001a0, CARD_DATA = 0x04100010,
     CARD_CONTROL = 4, CARD_COMMAND = 8, CARD_READY = 1 << 23,
@@ -85,8 +85,9 @@ enum { DMA_BASE = 0x040000b0, DMA_CHANNEL_SIZE = 12, DMA_CHANNEL_COUNT = 4 };
 enum { TIMER_BASE = 0x04000100, TIMER_SIZE = 4, TIMER_COUNT = 4 };
 enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
-    PXI_FIFO_RECV = 0x04100000, PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
-    PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_FLAG = 1 << 5,
+    PXI_FIFO_RECV = 0x04100000, PXI_NVRAM_TAG = 4, PXI_RTC_TAG = 5,
+    PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
+    PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_WVR_TAG = 15, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
     TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
     SND_COMMAND_SIZE = 24, SND_COMMAND_COUNT = 256
@@ -224,8 +225,8 @@ unsigned ntr_cp15_transfer(NtrState *s, uint32_t word)
     /* Host memory is coherent, so these cache maintenance operations require
        no synchronization with an emulated cache. */
     if (!read && (address == 0x70005 || address == 0x70006 || address == 0x70025 ||
-                  address == 0x70007 || address == 0x7008a ||
-                  address == 0x7002e || address == 0x7000e))
+                  address == 0x70007 || address == 0x70026 || address == 0x7002a ||
+                  address == 0x7008a || address == 0x7002e || address == 0x7000e))
         return 1;
     if (!s->cp15)
         return 0;
@@ -418,6 +419,16 @@ uint32_t ntr_smul_halfwords(uint32_t a, uint32_t b, unsigned halves)
     const int32_t signed_left = (int32_t)(left ^ 0x8000u) - 0x8000;
     const int32_t signed_right = (int32_t)(right ^ 0x8000u) - 0x8000;
     return (uint32_t)(signed_left * signed_right);
+}
+
+uint32_t ntr_smla_halfwords(NtrState *s, uint32_t a, uint32_t b, uint32_t acc, unsigned halves)
+{
+    const uint32_t product = ntr_smul_halfwords(a, b, halves);
+    const uint32_t result = product + acc;
+    /* SMLAxy wraps on signed overflow and sets Q without changing NZCV. */
+    if ((product ^ result) & (acc ^ result) & 0x80000000u)
+        s->cpsr_control |= 0x08000000u;
+    return result;
 }
 
 static int64_t signed_word(uint32_t value)
@@ -665,8 +676,9 @@ static void math_store(uint8_t *regs, uint32_t offset, unsigned width, uint32_t 
 enum {
     PXI_ARM7_READY = 0x027fff8c, ARM9_LOCK_ID_FLAGS = 0x027fffb0,
     CARD_BACKUP_INIT = 0, CARD_BACKUP_ACK = 1, CARD_BACKUP_IDENTIFY = 2,
-    CARD_BACKUP_READ = 6, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
-    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001,
+    CARD_BACKUP_READ = 6, CARD_BACKUP_WRITE = 7, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
+    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_64KBIT = 0x0d01,
+    CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001,
     CARD_BACKUP_TYPE_FLASH_2MBIT = 0x1202,
     CARD_BACKUP_COMMAND_SIZE = 32,
     CARD_BACKUP_SUCCESS = 0, CARD_BACKUP_MISMATCH = 1,
@@ -693,14 +705,15 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
         const uint32_t type = ntr_load(s, command + 4, 4, 0);
         switch (type) {
         case CARD_BACKUP_TYPE_EEPROM_4KBIT: backup->capacity = 512; break;
+        case CARD_BACKUP_TYPE_EEPROM_64KBIT: backup->capacity = 8192; break;
         case CARD_BACKUP_TYPE_EEPROM_512KBIT: backup->capacity = 65536; break;
         case CARD_BACKUP_TYPE_FLASH_2MBIT: backup->capacity = 0x40000; break;
         default: backup->capacity = 0; break;
         }
         return backup->capacity ? CARD_BACKUP_SUCCESS : CARD_BACKUP_UNSUPPORTED;
     }
-    if (!backup->capacity ||
-        (request != CARD_BACKUP_READ && request != CARD_BACKUP_PROGRAM && request != CARD_BACKUP_VERIFY))
+    const bool write = request == CARD_BACKUP_WRITE || request == CARD_BACKUP_PROGRAM;
+    if (!backup->capacity || (!write && request != CARD_BACKUP_READ && request != CARD_BACKUP_VERIFY))
         return CARD_BACKUP_UNSUPPORTED;
 
     const uint32_t src = ntr_load(s, command + 12, 4, 0);
@@ -717,7 +730,7 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
     uint8_t *storage = backup->bytes + offset;
     if (read)
         memcpy(memory, storage, size);
-    else if (request == CARD_BACKUP_PROGRAM)
+    else if (write)
         memcpy(storage, memory, size);
     else if (memcmp(storage, memory, size))
         return CARD_BACKUP_MISMATCH;
@@ -748,6 +761,90 @@ static void card_backup_request(NtrState *s, uint32_t data)
     s->pxi->reply = (CARD_BACKUP_ACK << 6) | PXI_FLAG | PXI_CARD_BACKUP_TAG;
 }
 
+static unsigned nvram_request(NtrState *s, unsigned command)
+{
+    NtrNvram *nv = &s->pxi->nvram;
+    const uint16_t *p = nv->packet;
+    const uint32_t offset = ((p[0] & 255u) << 16) | p[1];
+    enum { capacity = 0x40000, settings = capacity - sizeof(nv->settings) };
+    if (command == 0x20 || command == 0x21) { /* Write enable / disable. */
+        if (nv->count != 1)
+            return 2;
+        nv->status = command == 0x20 ? 2 : 0;
+        return 0;
+    }
+    if (command == 0x22) { /* Read status, with the pointer packed across three words. */
+        const uint32_t address = (offset << 8) | (p[2] >> 8);
+        if (nv->count != 3 || !s->ram || address < NTR_RAM_BASE || address >= NTR_RAM_END)
+            return 2;
+        ntr_store(s, address, 1, nv->status);
+        return 0;
+    }
+    const bool write = command == 0x25;
+    if (!write && command != 0x23 && command != 0x24)
+        return 1; /* Unsupported command. */
+    const uint32_t size = write ? p[2] : ((uint32_t)p[2] << 16) | p[3];
+    const unsigned i = write ? 3 : 4;
+    const uint32_t address = ((uint32_t)p[i] << 16) | p[i + 1];
+    if (nv->count != i + 2 || !size || offset >= capacity || size > capacity - offset ||
+        !s->ram || address < NTR_RAM_BASE || address >= NTR_RAM_END || size > NTR_RAM_END - address)
+        return 2;
+
+    /* Model a blank firmware image with session-local Wi-Fi and user settings.
+       Its header points to the last two pages in units of eight bytes. */
+    if (!nv->initialized) {
+        memset(nv->settings, 0xff, sizeof(nv->settings));
+        nv->initialized = 1;
+    }
+    uint8_t *memory = ntr_ptr(s, address, size);
+    if (write) {
+        if (!nv->status)
+            return 3; /* Write enable latch is clear. */
+        if (offset < settings || size > 256 - (offset & 255))
+            return 2;
+        memcpy(nv->settings + (offset - settings), memory, size);
+        nv->status = 0;
+    } else {
+        memset(memory, 0xff, size);
+        for (unsigned j = 0; j < 2; ++j)
+            if (0x20u + j - offset < size)
+                memory[0x20u + j - offset] = (uint8_t)(((capacity - 512) / 8) >> (8 * j));
+        const uint32_t first = offset > settings ? offset : settings;
+        if (first < offset + size)
+            memcpy(memory + (first - offset), nv->settings + (first - settings), offset + size - first);
+    }
+    return 0;
+}
+
+static uint32_t bcd(unsigned value)
+{
+    return ((value / 10) << 4) | (value % 10);
+}
+
+static unsigned rtc_read(NtrState *s, unsigned command)
+{
+    if (command < 0x10 || command > 0x12)
+        return 1;
+    const time_t now = time(NULL);
+    if (now == (time_t)-1 || (command != 0x12 && !mapped_pointer(s, 0x027ffde8u, 4)) ||
+        (command != 0x11 && !mapped_pointer(s, 0x027ffdecu, 4)))
+        return 4;
+    struct tm local;
+#ifdef _WIN32
+    if (localtime_s(&local, &now) != 0)
+#else
+    if (!localtime_r(&now, &local))
+#endif
+        return 4;
+    if (command != 0x12)
+        ntr_store(s, 0x027ffde8u, 4, bcd(local.tm_year % 100) | (bcd(local.tm_mon + 1) << 8) |
+                  (bcd(local.tm_mday) << 16) | ((uint32_t)local.tm_wday << 24));
+    if (command != 0x11)
+        ntr_store(s, 0x027ffdecu, 4, bcd(local.tm_hour) | (local.tm_hour >= 12 ? 0x40 : 0) |
+                  (bcd(local.tm_min) << 8) | (bcd(local.tm_sec) << 16));
+    return 0;
+}
+
 static void pxi_send(NtrState *s, uint32_t message)
 {
     if (!(s->pxi->fifo_control & 0x8000))
@@ -757,6 +854,36 @@ static void pxi_send(NtrState *s, uint32_t message)
     if (message & PXI_FLAG) {
         if (tag == PXI_CARD_BACKUP_TAG && s->pxi->card_backup)
             card_backup_request(s, data);
+        return;
+    }
+    if (tag == PXI_NVRAM_TAG) {
+        NtrNvram *nv = &s->pxi->nvram;
+        const unsigned index = (data >> 16) & 15;
+        if (data & PXI_PACKET_START)
+            nv->count = 0;
+        if (index == nv->count && index < 6 && (index || (data & PXI_PACKET_START)))
+            nv->packet[nv->count++] = (uint16_t)data;
+        else
+            nv->count = 16; /* Reject the rest of a malformed packet. */
+        if (data & PXI_PACKET_END) {
+            const unsigned command = (nv->packet[0] >> 8) & 127;
+            const unsigned result = nvram_request(s, command);
+            s->pxi->reply = ((PXI_PACKET_START | PXI_PACKET_END | 0x8000u |
+                              (command << 8) | result) << 6) | tag;
+            nv->count = 0;
+        }
+        return;
+    }
+    if (tag == PXI_RTC_TAG) {
+        const unsigned command = (data >> 8) & 127;
+        s->pxi->reply = ((0x8000u | (command << 8) | rtc_read(s, command)) << 6) | tag;
+        return;
+    }
+    if (tag == PXI_WVR_TAG) {
+        /* Acknowledge wireless library startup and termination. */
+        const uint32_t command = data & 0xffff0000u;
+        const unsigned result = (command == 0x10000 || command == 0x20000) ? 0 : 7;
+        s->pxi->reply = ((command | result) << 6) | tag;
         return;
     }
     if (tag == PXI_MIC_TAG) {
@@ -971,6 +1098,9 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
             value = timer_offset % TIMER_SIZE == 0 ? timer->count : timer->control;
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
         value = (uint32_t)read_little(s->math->registers + math_offset, width);
+    } else if (s->write_io && aligned >= 0x04000400u && aligned < 0x040005ccu) {
+        /* The SDK can issue a dummy read after writing a geometry command. */
+        value = 0;
     } else if (s->wait_interrupt && (aligned & 0xfffff000u) == 0x04004000u) {
         /* DSi-only configuration registers read as zero on the DS. */
         value = 0;
@@ -986,11 +1116,30 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
         else
             ntr_fault(s, "unmapped guest address", aligned);
     }
+    if (s->write_io && aligned >= GX_STATUS && aligned <= GX_STATUS + 4 - width) {
+        /* Geometry commands are consumed synchronously. GXSTAT reports an
+           empty FIFO, below the half-full threshold, with no busy engine. */
+        const unsigned shift = (aligned - GX_STATUS) * 8;
+        value &= ~(0x0fff0000u >> shift);
+        value |= (0x06000000u >> shift) & (UINT32_MAX >> (32 - 8 * width));
+    }
     if (width == 4)
         return ror(value, (addr & 3) * 8);
     if (signed_load && value >> (width * 8 - 1))
         value |= UINT32_MAX << (width * 8);
     return value;
+}
+
+static void update_gx_fifo_irq(NtrState *s)
+{
+    if (!s->irq_vector || !s->write_io)
+        return;
+    /* The synchronous FIFO is both below half full (mode 1) and empty
+       (mode 2). Its level can change only when the guest changes GXSTAT. */
+    const uint8_t *control = mapped_pointer(s, GX_STATUS + 3, 1);
+    const unsigned mode = control ? *control >> 6 : 0;
+    if (mode == 1 || mode == 2)
+        s->irq_pending |= IRQ_GX_FIFO;
 }
 
 void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
@@ -1023,12 +1172,18 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
             ntr_store(s, aligned + i, 1, value >> (i * 8));
     } else if (s->irq_vector && aligned - IRQ_FLAGS <= 4 - width) {
         const uint32_t mask = UINT32_MAX >> (32 - width * 8);
-        s->irq_pending &= ~((value & mask) << ((aligned - IRQ_FLAGS) * 8));
+        const uint32_t clear = (value & mask) << ((aligned - IRQ_FLAGS) * 8);
+        s->irq_pending &= ~clear;
+        if (clear & IRQ_GX_FIFO)
+            update_gx_fifo_irq(s); /* Reassert while the FIFO condition still holds. */
     } else if (s->dma && dma_offset <= sizeof(s->dma->registers) - width) {
         write_little(s->dma->registers + dma_offset, width, value);
         const unsigned channel = dma_offset / DMA_CHANNEL_SIZE;
-        if (channel < DMA_CHANNEL_COUNT && dma_offset % DMA_CHANNEL_SIZE + width == DMA_CHANNEL_SIZE)
+        if (channel < DMA_CHANNEL_COUNT && dma_offset % DMA_CHANNEL_SIZE + width == DMA_CHANNEL_SIZE) {
             run_dma(s, channel, 0);
+            // The host consumes geometry synchronously, so the FIFO always has space.
+            run_dma(s, channel, 7);
+        }
     } else if (s->timers && width >= 2 && timer_offset < TIMER_SIZE * TIMER_COUNT) {
         timer_store(s, timer_offset, width, value);
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
@@ -1037,6 +1192,8 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
         volatile uint8_t *bytes = mapped_pointer(s, aligned, width);
         if (bytes) {
             write_little(bytes, width, value);
+            if (aligned + width == GX_STATUS + 4)
+                update_gx_fifo_irq(s);
         } else if (width == 4 && mapped_pointer(s, aligned, 2) && mapped_pointer(s, aligned + 2, 2)) {
             ntr_store(s, aligned, 2, value);
             ntr_store(s, aligned + 2, 2, value >> 16);
@@ -1142,6 +1299,13 @@ static void poll_irq(NtrState *s)
 
 void ntr_execute(NtrState *s)
 {
+    /* Most instructions run below the overlay area. Skip scanning every
+       overlay on those steps, and reuse the last active match inside it. */
+    uint32_t first_overlay = UINT32_MAX;
+    for (size_t i = 0; i < s->overlay_count; ++i)
+        if (s->overlays[i].base < first_overlay)
+            first_overlay = s->overlays[i].base;
+    size_t last_overlay = 0;
     while (s->pc != NTR_RETURN) {
         if (s->pc == IRQ_RETURN) {
             ntr_multiple(s, 13, 0x500f, 11);
@@ -1152,12 +1316,19 @@ void ntr_execute(NtrState *s)
         poll_irq(s);
         NtrStep step = s->main_step;
         uint32_t pc = s->pc & ~UINT32_C(1);
-        for (size_t i = 0; i < s->overlay_count; ++i) {
-            const NtrOverlay *overlay = &s->overlays[i];
-            if (pc >= overlay->base && pc - overlay->base < overlay->size &&
-                s->overlay_state[i] == OVERLAY_STARTED) {
+        if (pc >= first_overlay) {
+            const NtrOverlay *overlay = &s->overlays[last_overlay];
+            if (pc - overlay->base < overlay->size && s->overlay_state[last_overlay] == OVERLAY_STARTED) {
                 step = overlay->step;
-                break;
+            } else {
+                for (size_t i = 0; i < s->overlay_count; ++i) {
+                    overlay = &s->overlays[i];
+                    if (pc - overlay->base < overlay->size && s->overlay_state[i] == OVERLAY_STARTED) {
+                        last_overlay = i;
+                        step = overlay->step;
+                        break;
+                    }
+                }
             }
         }
         if (step == s->main_step) {
@@ -1308,6 +1479,10 @@ void ntr_overlay_start(NtrState *s, uint32_t info)
     size_t index = overlay_from_info(s, info);
     if (index == s->overlay_count)
         ntr_fault(s, "unknown overlay info", info);
+    /* An unhooked FS_LoadOverlayImageAsync can supply the compressed
+       image in guest RAM. Use the corresponding expanded module here. */
+    if (s->overlay_state[index] != OVERLAY_LOADED && (s->overlays[index].flags & 0x01000000u))
+        load_overlay(s, index);
     start_overlay(s, index);
 }
 

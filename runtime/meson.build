@@ -25,15 +25,19 @@ meson.override_dependency('ntr-generated', lifted_dep)
 
 # The simulator also writes the hardware channel registers using channel
 # offsets. Give these references separate backing storage on host builds.
-channel_args = []
+register_args = []
 if get_option('build_target') in ['win64', 'linux']
     foreach reg : ['CNT', 'CNT_VOL_16', 'CNT_VOL', 'CNT_PAN', 'TMR']
-        channel_args += ['-Wl,--wrap=s_reg_SND_SOUND0' + reg]
+        register_args += ['-Wl,--wrap=s_reg_SND_SOUND0' + reg]
     endforeach
+    # Interpose the simulator's G2SIM_DrawBG(u8, u8, u8, u8) on the host.
+    register_args += ['-Wl,--wrap=_Z12G2SIM_DrawBGhhhh']
+    # libntr writes all 16 words of the clip matrix through register zero.
+    register_args += ['-Wl,--wrap=s_reg_G3X_CLIPMTX_RESULT_0']
 endif
 
 executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c',
     dependencies: lifted_dep,
-    link_args: channel_args,
+    link_args: register_args,
     link_language: 'cpp',
 )

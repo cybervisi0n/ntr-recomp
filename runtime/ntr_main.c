@@ -21,6 +21,10 @@
 #include <simulator/sim.h>
 #include <simulator/sim_g3_c_bridge.h>
 
+/* The simulator copies a full matrix to the first scalar register. Keep
+   the result contiguous and separate from GXSTAT and the test registers. */
+volatile uint32_t __wrap_s_reg_G3X_CLIPMTX_RESULT_0[16];
+
 static uint8_t *map_memory(uint32_t address, size_t size)
 {
     /* The native adapter starts the application directly, without running
@@ -99,6 +103,7 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         G3_TABLE(TOON_TABLE, 8), G3_TABLE(TOON_TABLE, 9), G3_TABLE(TOON_TABLE, 10), G3_TABLE(TOON_TABLE, 11),
         G3_TABLE(TOON_TABLE, 12), G3_TABLE(TOON_TABLE, 13), G3_TABLE(TOON_TABLE, 14), G3_TABLE(TOON_TABLE, 15),
         REGISTER(GXSTAT, s_reg_G3X_GXSTAT),
+        REGION(0x04000640u, __wrap_s_reg_G3X_CLIPMTX_RESULT_0),
         REGISTER(DISP_1DOT_DEPTH, s_reg_G3X_DISP_1DOT_DEPTH),
         REGISTER(EXMEMCNT, s_reg_MI_EXMEMCNT),
         REGISTER(IME, s_reg_OS_IME),
@@ -140,6 +145,98 @@ static uint8_t *map_memory(uint32_t address, size_t size)
             return (uint8_t *)regions[i].host + offset;
     }
     return NULL;
+}
+
+/* libntr's extended bitmap renderer indexes a palette even for BGR555
+   bitmaps. Draw only those direct-color layers here, into the simulator's
+   own textures so its shader still handles windows, order and blending. */
+extern u8 bg0tex[], bg1tex[], bg2tex[], bg3tex[], bg2stex[], bg3stex[];
+extern u8 s_SIM_DBG_BGenable[4], s_SIM_DBG_BGSenable[4];
+extern void __real__Z12G2SIM_DrawBGhhhh(u8 bg, u8 mode, u8 bg0_3d, u8 sub);
+
+/* Main-engine text layers in libntr use one 256-color palette for the
+   entire screen. Preserve its window mask and transparent pixels, but
+   resolve visible pixels using each tile's extended palette. */
+static void draw_text_palette(u8 bg, u8 mode, u8 bg03d, u8 sub)
+{
+    static const unsigned text_layers[] = {4, 3, 2, 3, 2, 2};
+    const uint32_t display = s_reg_GX_DISPCNT;
+    if (sub || s_SIM_GXBgExtPltt != GX_VRAM_BGEXTPLTT_0123_FG || mode >= 6 || bg >= text_layers[mode] || (!bg && bg03d) || !(display & (1u << 30)))
+        return;
+    const uint16_t cnt[] = {s_reg_G2_BG0CNT, s_reg_G2_BG1CNT, s_reg_G2_BG2CNT, s_reg_G2_BG3CNT};
+    const unsigned c = cnt[bg];
+    if (!(c & 0x80))
+        return;
+    const unsigned slot = bg < 2 && (c & 0x2000) ? bg + 2 : bg;
+    const uint8_t *bank = (const uint8_t *)HW_LCDC_VRAM_F;
+    const uint8_t *palette = bank + slot * 8192;
+    const uint32_t offsets[] = {s_reg_G2_BG0OFS, s_reg_G2_BG1OFS, s_reg_G2_BG2OFS, s_reg_G2_BG3OFS};
+    const unsigned map = ((display >> 27) & 7) * 65536 + ((c >> 8) & 31) * 2048;
+    const unsigned chars = ((display >> 24) & 7) * 65536 + ((c >> 2) & 15) * 16384;
+    static uint8_t *const textures[] = {bg0tex, bg1tex, bg2tex, bg3tex};
+    const unsigned height = (s_reg_GX_POWCNT & 0x8000) ? GX_LCD_SIZE_Y * 2 : GX_LCD_SIZE_Y;
+    for (unsigned y = 0; y < GX_LCD_SIZE_Y; ++y) {
+        uint8_t *out = textures[bg] + (height - 1 - y) * GX_LCD_SIZE_X * 4;
+        const unsigned sy = (y + (offsets[bg] >> 16)) & ((c & 0x8000) ? 511 : 255);
+        const unsigned row = map + (sy >> 8) * ((c & 0x4000) ? 4096 : 2048) + ((sy >> 3) & 31) * 64;
+        for (unsigned x = 0; x < GX_LCD_SIZE_X; ++x, out += 4) {
+            if (!out[3])
+                continue;
+            const unsigned sx = (x + offsets[bg]) & ((c & 0x4000) ? 511 : 255);
+            const unsigned addr = (row + (sx >> 8) * 2048 + ((sx >> 3) & 31) * 2) & 0x7ffff;
+            const unsigned tile = s_HW_BG_VRAM[addr] | (s_HW_BG_VRAM[addr + 1] << 8);
+            const unsigned tx = (sx & 7) ^ ((tile & 0x400) ? 7 : 0);
+            const unsigned ty = (sy & 7) ^ ((tile & 0x800) ? 7 : 0);
+            const unsigned pixel = s_HW_BG_VRAM[(chars + (tile & 1023) * 64 + ty * 8 + tx) & 0x7ffff];
+            const unsigned index = (tile >> 12) * 512 + pixel * 2;
+            SIM_u16ToRGB(palette[index] | (palette[index + 1] << 8), out, out + 1, out + 2);
+        }
+    }
+}
+
+void __wrap__Z12G2SIM_DrawBGhhhh(u8 bg, u8 mode, u8 bg0_3d, u8 sub)
+{
+    const uint32_t regs = sub ? 0x04001000u : 0x04000000u;
+    const int extended = bg == 2 ? mode == 5 : bg == 3 && mode >= 3 && mode <= 5;
+    const unsigned cnt = extended ? *(uint16_t *)map_memory(regs + 8 + 2 * bg, 2) : 0;
+    if ((cnt & 0x84) != 0x84) {
+        __real__Z12G2SIM_DrawBGhhhh(bg, mode, bg0_3d, sub);
+        draw_text_palette(bg, mode, bg0_3d, sub);
+        return;
+    }
+    if (!(sub ? s_SIM_DBG_BGSenable : s_SIM_DBG_BGenable)[bg])
+        return;
+
+    const uint32_t mtx = regs + 16 * bg;
+    const int a = *(int16_t *)map_memory(mtx, 2);
+    const int b = *(int16_t *)map_memory(mtx + 2, 2);
+    const int c = *(int16_t *)map_memory(mtx + 4, 2);
+    const int d = *(int16_t *)map_memory(mtx + 6, 2);
+    /* Reference points are signed 20.8 values in 28-bit registers. */
+    const int x0 = (int32_t)(*(uint32_t *)map_memory(mtx + 8, 4) << 4) >> 4;
+    const int y0 = (int32_t)(*(uint32_t *)map_memory(mtx + 12, 4) << 4) >> 4;
+    const unsigned width[] = {128, 256, 512, 512}, height[] = {128, 256, 256, 512};
+    const unsigned w = width[cnt >> 14], h = height[cnt >> 14];
+    const unsigned base = (cnt & 0x1f00) << 6;
+    const unsigned mask = sub ? 0x1ffff : 0x7ffff;
+    const u8 *vram = sub ? (const u8 *)s_HW_DB_BG_VRAM : (const u8 *)s_HW_BG_VRAM;
+    u8 *out = sub ? (bg == 2 ? bg2stex : bg3stex) : (bg == 2 ? bg2tex : bg3tex);
+    const int top = ((s_reg_GX_POWCNT >> 15) != sub);
+    for (int y = 0; y < GX_LCD_SIZE_Y; ++y) {
+        u8 *dst = out + 4 * GX_LCD_SIZE_X * ((1 + top) * GX_LCD_SIZE_Y - y - 1);
+        for (int x = 0; x < GX_LCD_SIZE_X; ++x, dst += 4) {
+            const unsigned u = (x0 + x * a + y * b) >> 8;
+            const unsigned v = (y0 + x * c + y * d) >> 8;
+            if (!(cnt & 0x2000) && (u >= w || v >= h))
+                continue;
+            const unsigned offset = (base + 2 * ((v % h) * w + u % w)) & mask;
+            const uint16_t color = vram[offset] | (vram[offset + 1] << 8);
+            if (color & 0x8000) {
+                SIM_u16ToRGB(color, dst, dst + 1, dst + 2);
+                dst[3] = 255;
+            }
+        }
+    }
 }
 
 static void sample_extended_keys(void)
@@ -200,8 +297,11 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
         unsigned banks = 0;
         if ((s_reg_GX_VRAMCNT_F & bank_mode) == extended_palette)
             banks |= GX_VRAM_F;
+        /* The compositor adds the absolute slot offset to the palette base.
+           For slots 2/3 in G, that base must be the preceding bank F, even
+           if F itself is assigned to OBJ rather than to BG slots 0/1. */
         if ((s_reg_GX_VRAMCNT_G & bank_mode) == extended_palette)
-            banks |= GX_VRAM_G;
+            banks |= GX_VRAM_F | GX_VRAM_G;
         s_SIM_GXBgExtPltt = (GXVRamBGExtPltt)banks;
     }
     s_SIM_GXSubBgExtPltt = (s_reg_GX_VRAMCNT_H & bank_mode) == 0x82

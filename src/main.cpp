@@ -146,6 +146,10 @@ void process_rom(int argc, char** argv, int start, bool recompile)
     const auto decompressed_size = rom.image.size();
     const auto sdk_version = arm9_sdk_version(rom);
     const auto application_entry = arm9_application_entry(rom);
+    const bool sdk3_startup = rom.base == 0x02000000u && rom.entry == 0x02000800u &&
+                              application_entry == 0x02003000u;
+    const bool mario_kart_amce = sdk3_startup && rom.game_code == "AMCE" && sdk_version == 0x030028a0u;
+    const bool nsmb_a2de = sdk3_startup && rom.game_code == "A2DE" && sdk_version == 0x03007532u;
     const bool yoshi_ayie = rom.game_code == "AYIE" && sdk_version == 0x02004f4fu &&
                            rom.base == 0x02000000u && rom.entry == 0x02000800u;
     const bool scribblenauts_bsle = rom.game_code == "BSLE" && sdk_version == 0x04027537u &&
@@ -156,7 +160,7 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         options.sound_shared_work_command = 29;
     if (!options.entry)
         options.entry = application_entry;
-    const auto layout = recompile ? read_layout(rom) : Arm9Layout{};
+    const auto layout = read_layout(rom);
     if (!explicit_catalog) {
         catalog = read_catalog(yoshi_ayie ? assets::yoshi_catalog : assets::catalog);
         append(catalog, read_catalog(assets::normalized_catalog));
@@ -185,6 +189,31 @@ void process_rom(int argc, char** argv, int start, bool recompile)
     if (!recompile) {
         std::cout << json::serialize(report) << '\n';
         return;
+    }
+    if ((mario_kart_amce || nsmb_a2de) && options.entry == application_entry) {
+        // NitroMain expects the SDK setup and static constructors from crt0.
+        if (mario_kart_amce)
+            options.startup_calls = {0x02000a5cu, 0x02133da8u, 0x02142540u};
+        else
+            options.startup_calls = {0x02000a5cu, 0x0207e528u, 0x02004c24u, 0x0207fca4u};
+        options.cartridge_chip_id = 0x00001fc2u;
+        options.sound_shared_work_command = 29;
+        options.legacy_card_backup = true;
+        if (!explicit_catalog) {
+            // The remaining guest routines share the SDK's file, lock and VRAM
+            // state. A partial set of host hooks would leave those records stale.
+            std::erase_if(hooks, [](const auto& hook) {
+                return hook.second == "CARD_Init" || hook.second == "CARD_LockRom" ||
+                       hook.second == "CARD_UnlockRom" || hook.second == "FS_SeekFile" ||
+                       hook.second.starts_with("GX_SetBankFor") || hook.second == "GX_SetGraphicsMode" ||
+                       hook.second == "GX_DispOff";
+            });
+            hooks.try_emplace(mario_kart_amce ? 0x02005198u : 0x0206ab9cu, "FS_LoadOverlay");
+            hooks.try_emplace(mario_kart_amce ? 0x02005144u : 0x0206ab48u, "FS_UnloadOverlay");
+            // AMCE also starts overlays after a guest-managed asynchronous read.
+            if (mario_kart_amce)
+                hooks.try_emplace(0x02005314u, "FS_StartOverlay");
+        }
     }
     if (yoshi_ayie && !explicit_catalog) {
         // The guest backup routines share their card state with these ROM entry points.

@@ -258,6 +258,21 @@ Arm9Layout read_layout(Rom& rom)
     }
     if (!layout.autoloads.empty())
         rom.image.resize(start - rom.base);
+    // Some linkers put the SDK after the TCM payloads in the file, but
+    // directly after the static image in RAM. Keep those contiguous records
+    // in main RAM so hooks, branches and data all use their loaded addresses.
+    if (layout.bss_begin == start && layout.bss_end == start) {
+        std::erase_if(layout.autoloads, [&](const Autoload& region) {
+            const auto& bytes = region.code.image;
+            if (region.code.base != layout.bss_end ||
+                (layout.bss_begin != layout.bss_end && !bytes.empty()))
+                return false;
+            rom.image.insert(rom.image.end(), bytes.begin(), bytes.end());
+            layout.bss_begin += uint32_t(bytes.size());
+            layout.bss_end += uint32_t(bytes.size()) + region.bss;
+            return true;
+        });
+    }
     return layout;
 }
 

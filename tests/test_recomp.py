@@ -56,7 +56,7 @@ class RecompTest(unittest.TestCase):
         self.rom = self.directory / "sample.nds"
         self.catalog = self.directory / "sdk.json"
 
-    def run_native(self, output, hook_body, expected):
+    def run_native(self, output, hook_body, expected, setup=""):
         header = self.directory / "nitro/fx/fx_trig.h"
         header.parent.mkdir(parents=True)
         header.write_text("#include <stdint.h>\ntypedef int32_t fx32;\nuint16_t FX_AcosIdx(fx32 x);\n")
@@ -65,7 +65,7 @@ class RecompTest(unittest.TestCase):
             '#include "ntr_runtime.h"\n'
             'static uint8_t ram[NTR_RAM_SIZE];\n'
             f'uint16_t FX_AcosIdx(int32_t x) {{ {hook_body} }}\n'
-            f'int main(void) {{ return ntr_run(ram) == {expected} ? 0 : 1; }}\n'
+            f'int main(void) {{ {setup} return ntr_run(ram) == {expected} ? 0 : 1; }}\n'
         )
         binary = self.directory / ("run.exe" if os.name == "nt" else "run")
         subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -377,6 +377,32 @@ meson.override_dependency('NitroSDK', declare_dependency())
         self.assertEqual(report["autoloads"][0]["lifted_instructions"], 3)
         self.run_native(output, "return x;", 55)
 
+    def test_main_ram_autoload_relocates_code_and_clears_adjacent_bss(self):
+        # ITCM and DTCM precede the SDK in the file. In memory the SDK follows
+        # the main code directly, with its BSS in a separate zero-length record.
+        start = RAM_BASE + 0x60
+        itcm = words(0xe3a00001, 0xe12fff1e)
+        dtcm = words(55)
+        hook = words(0xe3a0004d, 0xe12fff1e)
+        bss = start + 0x18
+        code = words(0xe59f1004, 0xe5910000, 0xea000000, bss) + hook  # pass *bss to the hook
+        first = start + len(itcm + dtcm + code)
+        records = words(0x01ff8000, len(itcm), 0, 0x027e0000, len(dtcm), 0,
+                        start, len(code), 0, bss, 0, 4)
+        params = words(first, first + len(records), start, start, start, 0, 0x03000000,
+                       0xdec00621, 0x2106c0de)
+        image = (words(0xea000016).ljust(0x20, b"\0") + params).ljust(0x60, b"\0")
+        make_rom(self.rom, image + itcm + dtcm + code + records)
+        make_catalog(self.catalog, {"symbol": "FX_AcosIdx", "mode": "arm", "pattern": hook.hex(" ")})
+        scan = json.loads(command("scan", self.rom, "--catalog", self.catalog).stdout)
+        self.assertEqual(scan["matches"][0]["candidates"], ["0x02000070"])
+        output = self.directory / "native"
+        command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
+        report = json.loads((output / "report.json").read_text())
+        self.assertEqual(report["hooks"], [{"pc": "0x02000070", "symbol": "FX_AcosIdx"}])
+        self.run_native(output, "return x == 0 && ram[0x78] == 0 && ram[0x60] == 4;", 1,
+                        setup="ram[0x78] = 99;")
+
     def test_card_hook_reads_raw_bytes_beyond_the_arm9_image(self):
         hook = words(0xe3a0004d, 0xe12fff1e)
         image = words(
@@ -450,6 +476,60 @@ int main(int argc, char **argv)
                         "-o", binary], check=True)
         subprocess.run([binary, self.rom], check=True, timeout=10)
 
+    def test_legacy_card_eeprom_64kbit_write_and_read(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "backup.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint8_t ram[NTR_RAM_SIZE], shared[0x40];
+static const NtrRegion region = {0x027fff80, sizeof(shared), shared, NULL};
+static NtrCardBackup backup;
+static NtrPxi pxi;
+static NtrState s = {.ram = ram, .pxi = &pxi, .regions = &region, .region_count = 1};
+
+static uint32_t request(uint32_t data)
+{
+    ntr_store(&s, 0x04000188, 4, (data << 6) | 0x2b);
+    assert(ntr_load(&s, 0x04100000, 4, 0) == 0x6b); /* ACK on backup tag 11. */
+    return ntr_load(&s, NTR_RAM_BASE, 4, 0);
+}
+
+int main(void)
+{
+    const uint32_t buffer = NTR_RAM_BASE + 32, last_word = 8192 - 4;
+    ntr_init_legacy_card(&s, &backup);
+    assert(ntr_load(&s, 0x027fff8c, 4, 0) & (1u << 11));
+    ntr_store(&s, 0x04000184, 2, 0x8400);
+    ntr_store(&s, 0x04000188, 4, 0x2b); /* Init, followed by the command address. */
+    assert(request(NTR_RAM_BASE) == 0);
+    ntr_store(&s, NTR_RAM_BASE + 4, 4, 0x0d01);
+    assert(request(2) == 0); /* Identify 64 Kbit EEPROM. */
+    ntr_store(&s, NTR_RAM_BASE + 12, 4, buffer);
+    ntr_store(&s, NTR_RAM_BASE + 16, 4, last_word);
+    ntr_store(&s, NTR_RAM_BASE + 20, 4, 4);
+    ntr_store(&s, buffer, 4, 0x12345678);
+    assert(request(7) == 0); /* Write. */
+    ntr_store(&s, buffer, 4, 0);
+    ntr_store(&s, NTR_RAM_BASE + 20, 4, 5);
+    assert(request(7) == 2); /* Reject an overrun without modifying storage. */
+    ntr_store(&s, NTR_RAM_BASE + 12, 4, last_word);
+    ntr_store(&s, NTR_RAM_BASE + 16, 4, buffer);
+    assert(request(6) == 2);
+    ntr_store(&s, NTR_RAM_BASE + 20, 4, 4);
+    assert(request(6) == 0 && ntr_load(&s, buffer, 4, 0) == 0x12345678);
+    return 0;
+}
+""")
+        binary = self.directory / ("backup.exe" if os.name == "nt" else "backup")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
     def test_async_card_hook_calls_guest_callback_with_argument(self):
         hook = words(0xe3a0004d, 0xe12fff1e)
         callback = RAM_BASE + 0x44
@@ -492,6 +572,17 @@ int main(int argc, char **argv)
         command(self.rom, "-o", output, "--strict")
         self.run_native(output, "return x;", 22)
 
+    def test_data_cache_line_maintenance(self):
+        make_rom(self.rom, words(
+            0xe3a00020,  # MOV r0, #32
+            0xee070f36,  # Invalidate data cache line by address.
+            0xee070f3a,  # Clean data cache line by address.
+            0xe12fff1e,
+        ))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        self.run_native(output, "return x;", 32)
+
     def test_signed_halfword_multiply_in_lifted_and_live_arm(self):
         image = words(
             0xe59f001c, 0xe59f101c, 0xe16201a0,  # SMULTB r2, r0, r1
@@ -505,6 +596,27 @@ int main(int argc, char **argv)
         command(self.rom, "-o", output, "--strict")
         self.assertNotIn("case 0x0200002cu:", (output / "recompiled.c").read_text())
         self.run_native(output, "return x;", 5)  # Both multiplies produce -12.
+
+    def test_signed_halfword_multiply_accumulate_in_lifted_and_live_arm(self):
+        image = words(
+            0xe59f0024, 0xe59f1024, 0xe3a02014,
+            0xe1022180,  # SMLABB r2, r0, r1, r2 gives -3 * 5 + 20 = 5.
+            0xe1a0300e, 0xe28fc01c, 0xe12fff3c,  # Call the live instructions indirectly.
+            0xe10f4000, 0xe2044302, 0xe0800da4,  # Add the sticky Q flag to the result.
+            0xe12fff13,
+            0x0004fffd, 0xfffe0005, 0x80000000,
+            0xe51f500c,
+            0xe10551e0,  # SMLATT r5, r0, r1, r5 wraps INT_MIN - 8 and sets Q.
+            0xe10021a0,  # SMLATB r0, r0, r1, r2 gives 4 * 5 + 5 and preserves Q.
+            0xe0800005, 0xe12fff1e,
+        )
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        source = (output / "recompiled.c").read_text()
+        self.assertIn("ntr_smla_halfwords(", source)
+        self.assertNotIn("case 0x0200003cu:", source)
+        self.run_native(output, "return x;", 0x80000012)
 
     def test_computed_thumb_call_decompresses_run_length_data(self):
         image = words(
@@ -557,6 +669,156 @@ int main(void)
 }
 """)
         binary = self.directory / ("palette.exe" if os.name == "nt" else "palette")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
+    def test_arm7_firmware_clock_and_wireless_fifo_requests(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "arm7.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+#include <time.h>
+
+static uint8_t ram[NTR_RAM_SIZE], clock_data[8];
+static const NtrRegion clock_region = {0x027ffde8, 8, clock_data, NULL};
+static NtrPxi pxi;
+static NtrState s = {.pxi = &pxi, .ram = ram, .regions = &clock_region, .region_count = 1};
+
+static uint32_t send(unsigned tag, uint32_t data)
+{
+    ntr_store(&s, 0x04000188, 4, (data << 6) | tag);
+    uint32_t reply = ntr_load(&s, 0x04100000, 4, 0);
+    assert((reply & 63) == tag);
+    return reply >> 6;
+}
+
+static unsigned nvram(unsigned count, const uint16_t *words)
+{
+    for (unsigned i = 0; i + 1 < count; ++i)
+        ntr_store(&s, 0x04000188, 4, (((i ? i << 16 : 1u << 25) | words[i]) << 6) | 4);
+    unsigned last = count == 1 ? 1u << 25 : (count - 1) << 16;
+    unsigned reply = send(4, (1u << 24) | last | words[count - 1]);
+    assert((reply & ~255u) == (0x03008000u | (words[0] & 0x7f00)));
+    return reply & 255;
+}
+
+static unsigned decimal(unsigned value)
+{
+    assert((value & 15) < 10);
+    return 10 * (value >> 4) + (value & 15);
+}
+
+int main(void)
+{
+    ntr_store(&s, 0x04000184, 2, 0x8400);
+    assert(!nvram(6, (uint16_t[]){0x2300, 0x20, 0, 4, 0x200, 0}));
+    assert(ntr_load(&s, NTR_RAM_BASE, 4, 0) == 0xffff7fc0u);
+    const uint16_t write[] = {0x2503, 0xfa00, 256, 0x200, 0};
+    const uint16_t status[] = {0x2202, 1, 0x2300};
+    assert(nvram(5, write) == 3);
+    assert(!nvram(1, (uint16_t[]){0x2000}));
+    assert(!nvram(3, status) && ram[0x123] == 2);
+    assert(!nvram(5, write));
+    assert(!nvram(3, status) && ram[0x123] == 0);
+    assert(!nvram(6, (uint16_t[]){0x2303, 0xfa00, 0, 256, 0x200, 0x200}));
+    assert(ntr_load(&s, NTR_RAM_BASE + 0x200, 4, 0) == 0xffff7fc0u);
+    assert(!nvram(1, (uint16_t[]){0x2100}));
+    assert(nvram(6, (uint16_t[]){0x2303, 0xffff, 0, 2, 0x200, 0}) == 2);
+    assert(nvram(6, (uint16_t[]){0x2300, 0, 0, 2, 0x23f, 0xffff}) == 2);
+    assert(nvram(1, (uint16_t[]){0x2300}) == 2);
+
+    clock_data[4] = 0xff;
+    assert(send(5, 0x1100) == 0x9100 && clock_data[4] == 0xff);
+    assert(send(5, 0x1200) == 0x9200);
+    time_t before = time(NULL);
+    assert(send(5, 0x1000) == 0x9000);
+    time_t after = time(NULL);
+    struct tm local = *localtime(&before);
+    if (before == after) {
+        assert(decimal(clock_data[0]) == (unsigned)local.tm_year % 100);
+        assert(decimal(clock_data[1]) == (unsigned)local.tm_mon + 1);
+        assert(decimal(clock_data[2]) == (unsigned)local.tm_mday);
+        assert(clock_data[3] == local.tm_wday);
+        assert(decimal(clock_data[4] & 63) == (unsigned)local.tm_hour);
+        assert((clock_data[4] >> 6) == (local.tm_hour >= 12));
+        assert(decimal(clock_data[5]) == (unsigned)local.tm_min);
+        assert(decimal(clock_data[6]) == (unsigned)local.tm_sec);
+    }
+    assert(send(15, 0x10000) == 0x10000);
+    assert(send(15, 0x20000) == 0x20000);
+    return 0;
+}
+""")
+        binary = self.directory / ("arm7.exe" if os.name == "nt" else "arm7")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
+    def test_geometry_fifo_level_irq_and_dma(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "gx.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static unsigned writes;
+
+static unsigned write_io(uint32_t addr, unsigned width, uint32_t value)
+{
+    if (addr != 0x04000400)
+        return 0;
+    assert(width == 4 && writes < 3 && value == 0x1000 + writes);
+    ++writes;
+    return 1;
+}
+
+int main(void)
+{
+    const uint32_t gxstat = 0x04000600, flags = 0x04000214, fifo = 1u << 21;
+    uint8_t registers[4] = {0};
+    const NtrRegion region = {gxstat, sizeof(registers), registers, NULL};
+    NtrState s = {.regions = &region, .region_count = 1, .write_io = write_io,
+                  .irq_vector = 0x027e3ffc, .irq_pending = 1};
+    assert(ntr_load(&s, gxstat, 4, 0) == 0x06000000);
+    ntr_store(&s, gxstat, 4, 1u << 30);
+    assert(ntr_load(&s, flags, 4, 0) == (fifo | 1));
+    ntr_store(&s, flags, 4, fifo);
+    assert(ntr_load(&s, flags, 4, 0) == (fifo | 1));
+    ntr_store(&s, gxstat + 2, 2, 0);
+    ntr_store(&s, flags + 2, 2, fifo >> 16);
+    assert(ntr_load(&s, flags, 4, 0) == 1);
+    ntr_store(&s, gxstat + 3, 1, 0x80);
+    assert(ntr_load(&s, gxstat + 3, 1, 0) == 0x86);
+    assert(ntr_load(&s, flags, 4, 0) == (fifo | 1));
+
+    /* DMA3 with GX FIFO timing, fixed destination and a completion IRQ. */
+    uint8_t ram[12];
+    NtrDma dma = {0};
+    s.ram = ram;
+    s.dma = &dma;
+    for (unsigned i = 0; i < 3; ++i)
+        ntr_store(&s, NTR_RAM_BASE + 4 * i, 4, 0x1000 + i);
+    const uint32_t dma3 = 0x040000d4;
+    ntr_store(&s, dma3, 4, NTR_RAM_BASE);
+    ntr_store(&s, dma3 + 4, 4, 0x04000400);
+    ntr_store(&s, dma3 + 8, 2, 3);
+    assert(!writes);
+    ntr_store(&s, dma3 + 10, 2, 0xfc40);
+    assert(writes == 3);
+    assert(!(ntr_load(&s, dma3 + 10, 2, 0) & 0x8000));
+    assert(ntr_load(&s, flags, 4, 0) == (fifo | 1 | (1u << 11)));
+    return 0;
+}
+""")
+        binary = self.directory / ("gx.exe" if os.name == "nt" else "gx")
         subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
                         "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
                         "-o", binary], check=True)

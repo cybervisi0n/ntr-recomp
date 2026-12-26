@@ -84,7 +84,14 @@ typedef struct {
 } NtrCardBackup;
 
 typedef struct {
+    uint16_t packet[6];
+    unsigned count, status, initialized;
+    uint8_t settings[0x600];
+} NtrNvram;
+
+typedef struct {
     NtrCardBackup *card_backup;
+    NtrNvram nvram;
     uint32_t sound_work;
     NtrSoundCommands sound_commands;
     unsigned sound_shared_work_command;
@@ -150,6 +157,7 @@ void ntr_alu(NtrState *s, unsigned op, unsigned rd, uint32_t a, uint32_t b,
 void ntr_mul(NtrState *s, unsigned rd, uint32_t a, uint32_t b, uint32_t acc,
              unsigned flags);
 uint32_t ntr_smul_halfwords(uint32_t a, uint32_t b, unsigned halves);
+uint32_t ntr_smla_halfwords(NtrState *s, uint32_t a, uint32_t b, uint32_t acc, unsigned halves);
 void ntr_mull(NtrState *s, unsigned lo, unsigned hi, uint32_t a, uint32_t b,
               unsigned flags);
 unsigned ntr_clz(uint32_t value);
