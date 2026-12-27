@@ -85,7 +85,7 @@ enum { DMA_BASE = 0x040000b0, DMA_CHANNEL_SIZE = 12, DMA_CHANNEL_COUNT = 4 };
 enum { TIMER_BASE = 0x04000100, TIMER_SIZE = 4, TIMER_COUNT = 4 };
 enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
-    PXI_FIFO_RECV = 0x04100000, PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
+    PXI_FIFO_RECV = 0x04100000, PXI_RTC_TAG = 5, PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
     PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
     TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
@@ -748,12 +748,48 @@ static void card_backup_request(NtrState *s, uint32_t data)
     s->pxi->reply = (CARD_BACKUP_ACK << 6) | PXI_FLAG | PXI_CARD_BACKUP_TAG;
 }
 
+static unsigned rtc_bcd(unsigned value)
+{
+    return ((value / 10) << 4) | (value % 10);
+}
+
+static void pxi_rtc_request(NtrState *s, unsigned command)
+{
+    const uint32_t date_address = 0x027ffde8u;
+    const uint32_t time_address = date_address + 4;
+    unsigned result = 1; // Invalid command.
+    if (command >= 0x10 && command <= 0x12) {
+        time_t now = time(NULL);
+        const struct tm *clock = localtime(&now);
+        if (clock) {
+            const uint32_t date = rtc_bcd(clock->tm_year % 100) |
+                (rtc_bcd(clock->tm_mon + 1) << 8) | (rtc_bcd(clock->tm_mday) << 16) |
+                ((unsigned)clock->tm_wday << 24);
+            const uint32_t time_value = rtc_bcd(clock->tm_hour) |
+                (clock->tm_hour >= 12 ? 0x40u : 0) |
+                (rtc_bcd(clock->tm_min) << 8) | (rtc_bcd(clock->tm_sec) << 16);
+            if (command != 0x12)
+                ntr_store(s, date_address, 4, date);
+            if (command != 0x11)
+                ntr_store(s, time_address, 4, time_value);
+            result = 0;
+        } else {
+            result = 4; // Fatal RTC error.
+        }
+    }
+    s->pxi->reply = ((0x8000u | (command << 8) | result) << 6) | PXI_RTC_TAG;
+}
+
 static void pxi_send(NtrState *s, uint32_t message)
 {
     if (!(s->pxi->fifo_control & 0x8000))
         return;
     const unsigned tag = message & 31;
     const uint32_t data = message >> 6;
+    if (tag == PXI_RTC_TAG && !(message & PXI_FLAG)) {
+        pxi_rtc_request(s, (data >> 8) & 127u);
+        return;
+    }
     if (message & PXI_FLAG) {
         if (tag == PXI_CARD_BACKUP_TAG && s->pxi->card_backup)
             card_backup_request(s, data);

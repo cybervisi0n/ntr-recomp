@@ -111,6 +111,15 @@ class RecompTest(unittest.TestCase):
         report = json.loads(command("scan", self.rom, "--catalog", self.catalog).stdout)
         self.assertEqual({row["status"] for row in report["matches"]}, {"missing"})
 
+    def test_detects_nitromain_after_conditional_stack_alignment(self):
+        app_entry = RAM_BASE + 0x20
+        startup = words(0xe59f1010, 0xe59fe010, 0xe31d0004, 0x124dd004,
+                        0xe12fff11, 0, app_entry, 0xffff0000)
+        sdk = bytes(24) + words(0x04027531, 0xdec00621, 0x2106c0de)
+        make_rom(self.rom, startup + words(0xe12fff1e) + sdk)
+        report = json.loads(command("scan", self.rom).stdout)
+        self.assertEqual(report["arm9_application_entry"], f"0x{app_entry:08x}")
+
     def test_touch_auto_calibration_keeps_raw_coordinates(self):
         body = words(0xe3a00001, 0xe12fff1e)
         make_rom(self.rom, words(0xe24d0008, 0xeaffffff) + body)  # sub r0, sp, #8; b hook

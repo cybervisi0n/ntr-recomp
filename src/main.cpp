@@ -152,6 +152,8 @@ void process_rom(int argc, char** argv, int start, bool recompile)
                                    rom.entry == 0x02000800u && application_entry == 0x02000c68u;
     const bool super_scribblenauts_bh2e = rom.game_code == "BH2E" && sdk_version == 0x05047531u &&
                                          rom.entry == 0x02000800u && application_entry == 0x02000c78u;
+    const bool kirby_ykwe = rom.game_code == "YKWE" && sdk_version == 0x04027531u &&
+                           rom.entry == 0x02000800u && application_entry == 0x02000bb8u;
     if (sdk_version && ((*sdk_version >> 16) == 0x0402 || (*sdk_version >> 24) == 5))
         options.sound_shared_work_command = 29;
     if (!options.entry)
@@ -220,6 +222,18 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         options.legacy_card_backup = true;
         if (!explicit_catalog)
             hooks.try_emplace(0x020fa150u, "FS_LoadOverlay");
+    }
+    if (kirby_ykwe && options.entry == application_entry) {
+        // crt0 configures CP15 and runs the static constructors before NitroMain.
+        options.startup_calls = {0x02000a78u, 0x020361e8u};
+        options.cartridge_chip_id = 0x00007fc2u; // Standard 128 MiB NTR cartridge.
+        options.legacy_card_backup = true;
+        if (!explicit_catalog) {
+            // Keep the guest's path and file-ID operations on the same NitroFS state.
+            std::erase_if(hooks, [](const auto& hook) { return hook.second.starts_with("FS_"); });
+            hooks.try_emplace(0x020241ecu, "FS_LoadOverlay");
+            hooks.try_emplace(0x02024240u, "FS_UnloadOverlay");
+        }
     }
     const auto overlays = read_overlays(input, rom);
     options.rom_path = fs::absolute(input);

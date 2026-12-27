@@ -386,12 +386,13 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "            memcpy(header, ntr_rom_header, sizeof(ntr_rom_header));\n"
            "        if (wait_interrupt && map_memory(0x027fff8cu, 4)) {\n"
            "            state.pxi = &pxi;\n"
-           "            ntr_store(&state, 0x027fff8cu, 4, 0x33c0u);\n";
+           "            ntr_store(&state, 0x027fff8cu, 4, 0x33e0u);\n";
     if (options.legacy_card_backup)
         out << "            ntr_init_legacy_card(&state, &card_backup);\n";
     if (options.cartridge_chip_id)
         out << std::format("            cartridge.chip_id = {}u;\n"
                            "            ntr_store(&state, 0x027ffc00u, 4, cartridge.chip_id);\n"
+                           "            ntr_store(&state, 0x027ff800u, 4, cartridge.chip_id);\n"
                            "            ntr_store(&state, 0x027ffc40u, 2, 1u);\n",
                            address(options.cartridge_chip_id));
     out << "        }\n"
@@ -665,8 +666,10 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "ntr_main.c", assets::main_c);
     write_file(stage.path() / "meson.build", assets::meson);
     write_file(stage.path() / "meson.options", assets::meson_options);
-    fs::create_directory(stage.path() / "subprojects");
+    fs::create_directories(stage.path() / "subprojects/packagefiles");
     write_file(stage.path() / "subprojects/libntr.wrap", assets::libntr_wrap);
+    write_file(stage.path() / "subprojects/packagefiles/libntr-direct-color-bg.patch",
+               assets::libntr_direct_color_bg_patch);
     if (!options.libntr.empty())
         add_local_libntr(options.libntr, stage.path() / "subprojects/libntr");
 
