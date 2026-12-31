@@ -1,7 +1,7 @@
 [wrap-git]
 directory = libntr
 url = https://github.com/cybervisi0n/libntr.git
-revision = ec7bfb11122ae63262f77c127c8a469d6bb25470
+revision = 2f9399637ca7e0b6aeba15b186db1f73a053c791
 depth = 1
 clone-recursive = true
 
