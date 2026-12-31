@@ -557,6 +557,22 @@ int main(int argc, char **argv)
         self.assertNotIn("case 0x0200002cu:", (output / "recompiled.c").read_text())
         self.run_native(output, "return x;", 5)  # Both multiplies produce -12.
 
+    def test_signed_halfword_accumulate_preserves_sticky_overflow(self):
+        image = words(
+            0xe3a0000c, 0xe3a04001, 0xe3e01102,  # r0 = 12, r4 = 1, r1 = INT32_MAX
+            0xe1011084,  # SMLABB r1, r4, r0, r1 overflows and sets Q.
+            0xe1a0300e, 0xe28fc014, 0xe12fff3c,  # Indirect call to live ARM code.
+            0xe10f2000, 0xe1a02da2, 0xe2022001,  # Extract Q from CPSR.
+            0xe0810302, 0xe12fff13,  # Return r1 + (Q << 6).
+            0xe3e040ff, 0xe3a00005,  # r4 = -256, r0 = 5
+            0xe10110a4, 0xe12fff1e,  # SMLATB adds -5 without clearing Q.
+        )
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        self.assertNotIn("case 0x02000038u:", (output / "recompiled.c").read_text())
+        self.run_native(output, "return x;", 0x80000046)
+
     def test_computed_thumb_call_decompresses_run_length_data(self):
         image = words(
             0xe92d4000, 0xe59f0014, 0xe59f1014, 0xe59f2014,

@@ -420,6 +420,16 @@ uint32_t ntr_smul_halfwords(uint32_t a, uint32_t b, unsigned halves)
     return (uint32_t)(signed_left * signed_right);
 }
 
+uint32_t ntr_smla_halfwords(NtrState *s, uint32_t a, uint32_t b, unsigned halves, uint32_t acc)
+{
+    const uint32_t product = ntr_smul_halfwords(a, b, halves);
+    const uint32_t result = product + acc;
+    /* Signed overflow sets the sticky Q flag without changing NZCV. */
+    if ((product ^ result) & (acc ^ result) & 0x80000000u)
+        s->cpsr_control |= 0x08000000u;
+    return result;
+}
+
 static int64_t signed_word(uint32_t value)
 {
     return value & UINT32_C(0x80000000) ? (int64_t)value - INT64_C(0x100000000) : value;

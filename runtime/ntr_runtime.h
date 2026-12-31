@@ -149,6 +149,7 @@ void ntr_alu(NtrState *s, unsigned op, unsigned rd, uint32_t a, uint32_t b,
              unsigned flags, unsigned thumb);
 void ntr_mul(NtrState *s, unsigned rd, uint32_t a, uint32_t b, uint32_t acc,
              unsigned flags);
+uint32_t ntr_smla_halfwords(NtrState *s, uint32_t a, uint32_t b, unsigned halves, uint32_t acc);
 uint32_t ntr_smul_halfwords(uint32_t a, uint32_t b, unsigned halves);
 void ntr_mull(NtrState *s, unsigned lo, unsigned hi, uint32_t a, uint32_t b,
               unsigned flags);
