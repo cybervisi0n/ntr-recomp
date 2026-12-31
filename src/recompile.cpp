@@ -666,10 +666,8 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "ntr_main.c", assets::main_c);
     write_file(stage.path() / "meson.build", assets::meson);
     write_file(stage.path() / "meson.options", assets::meson_options);
-    fs::create_directories(stage.path() / "subprojects/packagefiles");
+    fs::create_directories(stage.path() / "subprojects");
     write_file(stage.path() / "subprojects/libntr.wrap", assets::libntr_wrap);
-    write_file(stage.path() / "subprojects/packagefiles/libntr-direct-color-bg.patch",
-               assets::libntr_direct_color_bg_patch);
     if (!options.libntr.empty())
         add_local_libntr(options.libntr, stage.path() / "subprojects/libntr");
 

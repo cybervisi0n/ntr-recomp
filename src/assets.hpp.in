@@ -15,5 +15,4 @@ inline constexpr std::string_view main_c = R"NTR_ASSET(@MAIN_C@)NTR_ASSET";
 inline constexpr std::string_view meson = R"NTR_ASSET(@GENERATED_MESON@)NTR_ASSET";
 inline constexpr std::string_view meson_options = R"NTR_ASSET(@GENERATED_OPTIONS@)NTR_ASSET";
 inline constexpr std::string_view libntr_wrap = R"NTR_ASSET(@LIBNTR_WRAP@)NTR_ASSET";
-inline constexpr std::string_view libntr_direct_color_bg_patch = R"NTR_ASSET(@LIBNTR_DIRECT_COLOR_BG_PATCH@)NTR_ASSET";
 }
