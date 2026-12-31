@@ -678,6 +678,79 @@ int main(void)
                         "-o", binary], check=True)
         subprocess.run([binary], check=True, timeout=10)
 
+    def test_card_backup_persists_across_guest_runs(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        # Exercise the host build without downloading the SDK.
+        (output / "nitro").mkdir()
+        (output / "nitro/card.h").write_text(r"""
+#define SAVE_BIN_FILE_PATH "save.bin"
+static inline int CARD_ReadBackup(unsigned offset, void *data, unsigned size)
+{
+    FILE *f = fopen(SAVE_BIN_FILE_PATH, "rb");
+    int ok = f && !fseek(f, offset, SEEK_SET) && fread(data, 1, size, f) == size;
+    return f && !fclose(f) && ok;
+}
+static inline int CARD_WriteBackup(unsigned offset, const void *data, unsigned size)
+{
+    FILE *f = fopen(SAVE_BIN_FILE_PATH, "r+b");
+    int ok = f && !fseek(f, offset, SEEK_SET) && fwrite(data, 1, size, f) == size;
+    return f && !fclose(f) && ok;
+}
+""")
+        harness = self.directory / "backup.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint8_t ram[NTR_RAM_SIZE];
+static NtrCardBackup backup;
+static NtrPxi pxi = {.card_backup = &backup};
+static NtrState s = {.pxi = &pxi, .ram = ram};
+
+static unsigned request(unsigned op, unsigned src, unsigned dst, unsigned size)
+{
+    ntr_store(&s, NTR_RAM_BASE + 12, 4, src);
+    ntr_store(&s, NTR_RAM_BASE + 16, 4, dst);
+    ntr_store(&s, NTR_RAM_BASE + 20, 4, size);
+    ntr_store(&s, 0x04000188, 4, (op << 6) | 0x2b);
+    assert(ntr_load(&s, 0x04100000, 4, 0) == 0x6b);
+    return ntr_load(&s, NTR_RAM_BASE, 4, 0);
+}
+
+int main(int argc, char **argv)
+{
+    (void)argv;
+    unsigned buf = NTR_RAM_BASE + 64;
+    ntr_store(&s, 0x04000184, 2, 0x8400);
+    ntr_store(&s, 0x04000188, 4, 0x2b);
+    assert(request(NTR_RAM_BASE, 0, 0, 0) == 0);
+    ntr_store(&s, NTR_RAM_BASE + 4, 4, 0x1001);
+    assert(request(2, 0, 0, 0) == 0);
+    assert(request(6, 65532, buf, 4) == 0);
+    if (argc == 1) {
+        assert(ntr_load(&s, buf, 4, 0) == UINT32_MAX);
+        ntr_store(&s, buf, 4, 0x12345678);
+        assert(request(8, buf, 65532, 4) == 0);
+    }
+    assert(ntr_load(&s, buf, 4, 0) == 0x12345678);
+    assert(request(9, buf, 65532, 4) == 0);
+    assert(request(9, buf + 4, 65532, 4) == 1);
+    assert(request(7, buf, 65533, 4) == 2);
+    assert(request(11, 0, 0, 65536) == 3);
+    return 0;
+}
+""")
+        binary = self.directory / ("backup.exe" if os.name == "nt" else "backup")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-DSDK_PORT",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        for args in ([], ["reload"]):
+            subprocess.run([binary, *args], cwd=self.directory, check=True, timeout=10)
+            self.assertEqual((self.directory / "save.bin").read_bytes(),
+                             b"\xff" * 65532 + words(0x12345678))
+
     def test_sound_fifo_forwards_command_lists_and_polls_on_vblank(self):
         make_rom(self.rom, words(0xe12fff1e))
         output = self.directory / "native"

@@ -1,6 +1,10 @@
 #define _POSIX_C_SOURCE 200809L
 #include "ntr_runtime.h"
 
+#ifdef SDK_PORT
+#include <nitro/card.h>
+#endif
+
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -675,12 +679,13 @@ static void math_store(uint8_t *regs, uint32_t offset, unsigned width, uint32_t 
 enum {
     PXI_ARM7_READY = 0x027fff8c, ARM9_LOCK_ID_FLAGS = 0x027fffb0,
     CARD_BACKUP_INIT = 0, CARD_BACKUP_ACK = 1, CARD_BACKUP_IDENTIFY = 2,
-    CARD_BACKUP_READ = 6, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
-    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001,
-    CARD_BACKUP_TYPE_FLASH_2MBIT = 0x1202,
+    CARD_BACKUP_READ = 6, CARD_BACKUP_WRITE = 7, CARD_BACKUP_PROGRAM = 8, CARD_BACKUP_VERIFY = 9,
+    CARD_BACKUP_ERASE_PAGE = 10, CARD_BACKUP_ERASE_SECTOR = 11, CARD_BACKUP_ERASE_CHIP = 12,
+    CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_64KBIT = 0x0d01,
+    CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001, CARD_BACKUP_TYPE_FLASH_2MBIT = 0x1202,
     CARD_BACKUP_COMMAND_SIZE = 32,
     CARD_BACKUP_SUCCESS = 0, CARD_BACKUP_MISMATCH = 1,
-    CARD_BACKUP_INVALID_PARAM = 2, CARD_BACKUP_UNSUPPORTED = 3
+    CARD_BACKUP_INVALID_PARAM = 2, CARD_BACKUP_UNSUPPORTED = 3, CARD_BACKUP_ERROR = 5
 };
 
 void ntr_init_legacy_card(NtrState *s, NtrCardBackup *backup)
@@ -696,6 +701,47 @@ void ntr_init_legacy_card(NtrState *s, NtrCardBackup *backup)
     ntr_store(s, PXI_ARM7_READY, 4, ready | (1u << PXI_CARD_BACKUP_TAG));
 }
 
+#ifdef SDK_PORT
+/* libntr's host CARD_WriteBackup requires an existing file. Its read
+   helper would create a zero-filled file only as long as the first read. */
+static bool prepare_backup(NtrCardBackup *backup)
+{
+    FILE *file = fopen(SAVE_BIN_FILE_PATH, "a+b");
+    if (!file)
+        return false;
+    long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
+    bool ok = length >= 0 && (unsigned long)length <= backup->capacity;
+    if (ok && (unsigned long)length < backup->capacity) {
+        size_t missing = backup->capacity - length;
+        memset(backup->bytes, 0xff, missing);
+        ok = fwrite(backup->bytes, 1, missing, file) == missing;
+    }
+    return fclose(file) == 0 && ok;
+}
+
+/* The port only backs Read and Write with files. Program and Verify
+   would send another hardware FIFO request. Its inline helpers also
+   assume fopen succeeds and ignore short writes, so check both here. */
+static bool transfer_backup_file(uint32_t offset, uint8_t *data, uint32_t size, bool read)
+{
+    FILE *file = fopen(SAVE_BIN_FILE_PATH, read ? "rb" : "r+b");
+    if (!file)
+        return false;
+    bool ok = fseek(file, 0, SEEK_END) == 0 && ftell(file) >= (long)(offset + size);
+    if (ok && read) {
+        ok = CARD_ReadBackup(offset, data, size);
+    } else if (ok) {
+        ok = CARD_WriteBackup(offset, data, size) && fseek(file, offset, SEEK_SET) == 0;
+        uint8_t check[256];
+        for (uint32_t pos = 0; ok && pos < size; pos += sizeof(check)) {
+            size_t count = size - pos < sizeof(check) ? size - pos : sizeof(check);
+            ok = fread(check, 1, count, file) == count && !memcmp(check, data + pos, count);
+        }
+    }
+    return fclose(file) == 0 && ok;
+}
+#endif
+
 static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_t request)
 {
     const uint32_t command = backup->command;
@@ -703,33 +749,58 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
         const uint32_t type = ntr_load(s, command + 4, 4, 0);
         switch (type) {
         case CARD_BACKUP_TYPE_EEPROM_4KBIT: backup->capacity = 512; break;
+        case CARD_BACKUP_TYPE_EEPROM_64KBIT: backup->capacity = 8192; break;
         case CARD_BACKUP_TYPE_EEPROM_512KBIT: backup->capacity = 65536; break;
         case CARD_BACKUP_TYPE_FLASH_2MBIT: backup->capacity = 0x40000; break;
         default: backup->capacity = 0; break;
         }
+#ifdef SDK_PORT
+        if (backup->capacity && !prepare_backup(backup)) {
+            fprintf(stderr, "ntr-recomp: cannot initialize %s for %u-byte backup\n",
+                    SAVE_BIN_FILE_PATH, backup->capacity);
+            backup->capacity = 0;
+            return CARD_BACKUP_ERROR;
+        }
+#endif
         return backup->capacity ? CARD_BACKUP_SUCCESS : CARD_BACKUP_UNSUPPORTED;
     }
-    if (!backup->capacity ||
-        (request != CARD_BACKUP_READ && request != CARD_BACKUP_PROGRAM && request != CARD_BACKUP_VERIFY))
+    if (!backup->capacity || request < CARD_BACKUP_READ || request > CARD_BACKUP_ERASE_CHIP)
         return CARD_BACKUP_UNSUPPORTED;
 
     const uint32_t src = ntr_load(s, command + 12, 4, 0);
     const uint32_t dst = ntr_load(s, command + 16, 4, 0);
-    const uint32_t size = ntr_load(s, command + 20, 4, 0);
     const bool read = request == CARD_BACKUP_READ;
-    const uint32_t offset = read ? src : dst;
+    const bool erase = request >= CARD_BACKUP_ERASE_PAGE;
+    const bool chip = request == CARD_BACKUP_ERASE_CHIP;
+    const uint32_t size = chip ? backup->capacity : ntr_load(s, command + 20, 4, 0);
+    const uint32_t offset = chip ? 0 : (read ? src : dst);
     const uint32_t address = read ? dst : src;
-    if (offset > backup->capacity || size > backup->capacity - offset ||
-        address < NTR_RAM_BASE || address > NTR_RAM_END || size > NTR_RAM_END - address)
+    if (offset > backup->capacity || size > backup->capacity - offset)
         return CARD_BACKUP_INVALID_PARAM;
+    if (erase) {
+        if (backup->capacity != 0x40000)
+            return CARD_BACKUP_UNSUPPORTED;
+        const unsigned unit = request == CARD_BACKUP_ERASE_PAGE ? 256 : 65536;
+        if (offset % unit || size % unit)
+            return CARD_BACKUP_INVALID_PARAM;
+    } else if (address < NTR_RAM_BASE || address > NTR_RAM_END || size > NTR_RAM_END - address) {
+        return CARD_BACKUP_INVALID_PARAM;
+    }
 
-    uint8_t *memory = ntr_ptr(s, address, size);
     uint8_t *storage = backup->bytes + offset;
+    uint8_t *memory = erase ? NULL : ntr_ptr(s, address, size);
+    const bool verify = request == CARD_BACKUP_VERIFY;
+    if (erase)
+        memset(storage, 0xff, size);
+    else if (!read && !verify)
+        memcpy(storage, memory, size);
+#ifdef SDK_PORT
+    if (!transfer_backup_file(offset, storage, size, read || verify))
+        return CARD_BACKUP_ERROR;
+#endif
     if (read)
         memcpy(memory, storage, size);
-    else if (request == CARD_BACKUP_PROGRAM)
-        memcpy(storage, memory, size);
-    else if (memcmp(storage, memory, size))
+    else if (verify && memcmp(storage, memory, size))
         return CARD_BACKUP_MISMATCH;
     return CARD_BACKUP_SUCCESS;
 }
