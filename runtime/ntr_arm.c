@@ -72,7 +72,7 @@ static bool execute(NtrState *s, uint32_t word)
     }
     if (cond == 15)
         return false;
-    if (!ntr_condition(s, cond))
+    if (cond != 14 && !ntr_condition(s, cond))
         return true;
 
     const unsigned rd = (word >> 12) & 15, rn = (word >> 16) & 15, rm = word & 15;

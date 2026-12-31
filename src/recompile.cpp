@@ -508,7 +508,7 @@ static void check_strict(const Plan& plan, std::string_view module, bool strict)
 
 void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& overlays,
               const Arm9Layout& layout, const Catalog& catalog, const Options& options,
-              json::object& report)
+              json::object& report, const std::function<void(std::string_view)>& progress)
 {
     const uint32_t entry = options.entry.value_or(rom.entry);
     if (!valid_pc(rom, entry))
@@ -529,6 +529,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
         if (o.code.base + o.code.image.size() + o.bss >= options.stack)
             throw std::runtime_error("stack must be above ARM9 overlay " + std::to_string(o.id));
 
+    progress("Lifting ARM9");
     ModuleRoots call_roots;
     if (!options.symbols_path.empty()) {
         const auto directory = options.symbols_path.parent_path();
@@ -555,6 +556,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     auto plan = discover(rom, hooks, main_options, rom, overlays, layout);
     check_strict(plan, "main ARM9", options.strict);
 
+    progress("Writing ARM9 source");
     Stage stage(options.destination.parent_path());
     std::ofstream source(stage.path() / "recompiled.c");
     emit_source(source, rom, hooks, plan, options, "arm9_step");
@@ -562,6 +564,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     source.close();
     if (!source)
         throw std::runtime_error("could not write recompiled.c");
+    progress("Writing ARM9 image");
     std::ofstream image(stage.path() / "arm9_image.c");
     emit_image(image, rom.image, "ntr_arm9_image");
     emit_image(image, rom.header, "ntr_rom_header");
@@ -574,6 +577,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     std::string overlay_sources = "overlay_sources = files(\n";
     for (const auto& overlay : overlays) {
         const auto module = std::format("ov{:03}", overlay.id);
+        progress(std::format("Recompiling overlay {}", overlay.id));
         const auto prefix = std::format("overlay_{}", overlay.id);
         Options overlay_options;
         add_call_roots(overlay_options, overlay.code, call_roots, module);
@@ -614,6 +618,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     json::array autoload_reports;
     for (const auto& region : layout.autoloads) {
         const auto prefix = std::format("autoload_{:08x}", region.code.base);
+        progress(std::format("Processing autoload at {}", address(region.code.base)));
         if (!region.code.image.empty()) {
             const auto filename = prefix + "_image.c";
             std::ofstream data(overlay_dir / filename);
@@ -657,6 +662,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
         }
         autoload_reports.push_back(std::move(row));
     }
+    progress("Writing project");
     write_file(overlay_dir / "meson.build", overlay_sources + ")\n");
     write_file(stage.path() / "ntr_runtime.h", assets::runtime_h);
     write_file(stage.path() / "ntr_runtime.c", assets::runtime_c);

@@ -199,8 +199,10 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
         if (word & (1u << 25)) {
             if ((word & 0x10) || rm == 15)
                 return {};
-            offset = std::format("ntr_shift(s, {}, {}, {}, 0, 0)", reg(rm),
-                                 (word >> 5) & 3, (word >> 7) & 31);
+            offset = reg(rm);
+            if (word & 0xfe0)
+                offset = std::format("ntr_shift(s, {}, {}, {}, 0, 0)", reg(rm),
+                                     (word >> 5) & 3, (word >> 7) & 31);
         }
         if (rd == 15 && width != 4)
             return {};
@@ -236,6 +238,11 @@ std::optional<Instruction> lift_arm(uint32_t pc, uint32_t word)
             operand = literal(value);
             if (flags)
                 carry = "s->shifter_carry = " + (shift ? std::to_string(value >> 31) : "s->c") + ";";
+        } else if (!(word & 0xff0)) {
+            // LSL #0 leaves both the operand and carry unchanged.
+            operand = reg(rm);
+            if (flags)
+                carry = "s->shifter_carry = s->c;";
         } else {
             const bool by_reg = word & 0x10;
             const unsigned rs = (word >> 8) & 15;

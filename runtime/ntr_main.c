@@ -26,14 +26,17 @@ static uint8_t *map_memory(uint32_t address, size_t size)
     /* The native adapter starts the application directly, without running
        the DS firmware's Slot-2 detection. */
     static uint16_t post_flag;
-    static const struct {
+    static const struct MemoryRegion {
         uint32_t base, size;
         volatile void *host;
-    } regions[] = {
+    } registers[] = {
 #define REGION(base, object) {base, sizeof(object), &(object)}
 #define REGISTER(name, object) REGION(0x04000000u + REG_##name##_OFFSET, object)
 #define DISPLAY_PAIR(name) REGISTER(name, s_reg_G2_##name), REGISTER(DB_##name, s_reg_G2S_DB_##name)
 #define G3_TABLE(name, index) REGISTER(name##_##index, s_reg_G3X_##name##_##index)
+        /* The dispatcher polls both enables while an IRQ is pending. */
+        REGISTER(IME, s_reg_OS_IME),
+        REGISTER(IE, s_reg_OS_IE),
         REGISTER(DISPCNT, s_reg_GX_DISPCNT),
         REGISTER(DISPCAPCNT, s_reg_GX_DISPCAPCNT),
         REGISTER(DISP_MMEM_FIFO, s_reg_GX_DISP_MMEM_FIFO),
@@ -101,13 +104,13 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         REGISTER(GXSTAT, s_reg_G3X_GXSTAT),
         REGISTER(DISP_1DOT_DEPTH, s_reg_G3X_DISP_1DOT_DEPTH),
         REGISTER(EXMEMCNT, s_reg_MI_EXMEMCNT),
-        REGISTER(IME, s_reg_OS_IME),
-        REGISTER(IE, s_reg_OS_IE),
         REGISTER(IF, s_reg_OS_IF),
         REGISTER(KEYINPUT, s_reg_PAD_KEYINPUT),
         REGISTER(KEYCNT, s_reg_PAD_KEYCNT),
         REGION(0x04000300u, post_flag),
         REGISTER(SWAP_BUFFERS, s_reg_G3_SWAP_BUFFERS),
+    };
+    static const struct MemoryRegion video[] = {
         REGION(0x05000000u, s_HW_BG_PLTT),
         REGION(0x05000200u, s_HW_OBJ_PLTT),
         REGION(0x05000400u, s_HW_DB_BG_PLTT),
@@ -132,7 +135,10 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         const uint32_t window = address & 0xffe00000u;
         address = window + (address - window) % view_sizes[(window - 0x06000000u) >> 21];
     }
-    for (size_t i = 0; i < sizeof(regions) / sizeof(regions[0]); ++i) {
+    /* Palette, VRAM and OAM transfers never touch the register table. */
+    const struct MemoryRegion *regions = address >= 0x05000000u ? video : registers;
+    const size_t count = (address >= 0x05000000u ? sizeof(video) : sizeof(registers)) / sizeof(*regions);
+    for (size_t i = 0; i < count; ++i) {
         if (address < regions[i].base)
             continue;
         uint32_t offset = address - regions[i].base;

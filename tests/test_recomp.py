@@ -253,6 +253,35 @@ int main(void)
             result = json.loads(command("scan", self.rom, *reference).stdout)
             self.assertEqual(result["matches"][0]["candidates"], ["0x02000004"])
 
+    @unittest.skipUnless(hasattr(os, "openpty"), "requires a pseudo-terminal")
+    def test_recompile_terminal_progress(self):
+        base = RAM_BASE + 0x1000
+        overlay = (7, base, words(0xe12fff1e, base), 0, base + 4)
+        for overlays in ([], [overlay]):
+            with self.subTest(overlays=len(overlays)):
+                make_rom(self.rom, words(0xe12fff1e), overlays)
+                master, slave = os.openpty()
+                self.addCleanup(os.close, master)
+                self.addCleanup(os.close, slave)
+                output = self.directory / f"native-{len(overlays)}"
+                result = subprocess.run([TOOL, "recompile", self.rom, "-o", output],
+                                        stderr=slave, stdout=subprocess.PIPE, check=True, timeout=10)
+                os.set_blocking(master, False)
+                progress = b""
+                try:
+                    while chunk := os.read(master, 4096):
+                        progress += chunk
+                except BlockingIOError:
+                    pass
+                steps = ["Scanning ARM9", "Lifting ARM9", "Writing ARM9 source", "Writing ARM9 image"]
+                if overlays:
+                    steps.append("Recompiling overlay 7")
+                steps.append("Writing project")
+                expected = [f"[{i}/{len(steps)}] {name}" for i, name in enumerate(steps, 1)]
+                self.assertEqual(progress.decode().splitlines(), expected)
+                self.assertTrue(progress.endswith(b"\n"))
+                self.assertTrue(result.stdout.startswith(b"Generated "))
+
     def test_cli_emits_and_runs_interworking_native_project(self):
         # ARM pushes LR and calls Thumb. Thumb calls the SDK hook, then POP returns to ARM.
         arm = words(0xe92d4000, 0xe3a00a01, 0xfa000005, 0xe3500008,
@@ -264,6 +293,7 @@ int main(void)
                                     "pattern": thumb[-8:].hex(" ")})
         result = command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
         self.assertIn("1 libntr hooks", result.stdout)
+        self.assertEqual(result.stderr, "")
         wrap = (output / "subprojects/libntr.wrap").read_text()
         self.assertIn("url = https://github.com/cybervisi0n/libntr.git", wrap)
         self.assertIn("dependency_names = NitroSDK", wrap)
@@ -479,6 +509,18 @@ int main(int argc, char **argv)
         command(self.rom, "--catalog", self.catalog, "--root", hex(callback),
                 "-o", output, "--strict")
         self.run_native(output, "return x;", 123)
+
+    def test_unshifted_arm_operands_preserve_carry_and_rotate_word_load(self):
+        image = words(
+            0xe28f1014, 0xe3a02001, 0xe7910002,  # ADR r1, data; MOV r2, #1; LDR r0, [r1, r2]
+            0xe3520001, 0xe1b03002, 0xe0a00002,  # CMP r2, #1; MOVS r3, r2; ADC r0, r0, r2
+            0xe12fff1e, 0x00002a00,
+        )
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        self.assertNotIn("ntr_shift(", (output / "recompiled.c").read_text())
+        self.run_native(output, "return x;", 44)
 
     def test_modified_arm_instruction_branches_to_live_code(self):
         image = words(0xe59f0014, 0xe59f1014, 0xe5801000, 0xeaffffff,

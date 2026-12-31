@@ -966,6 +966,14 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
     if (width == 2 && (addr & 1))
         ntr_fault(s, "unaligned halfword load", addr);
     const uint32_t aligned = width == 4 ? addr & ~UINT32_C(3) : addr;
+    /* Instruction fetches and word loads in main RAM need no device checks.
+       Keep mapped regions ahead of RAM, including any autoload windows. */
+    if (width == 4 && aligned - NTR_RAM_BASE < NTR_RAM_SIZE) {
+        const uint8_t *p = mapped_pointer(s, aligned, 4);
+        const uint32_t word = (uint32_t)p[0] | (uint32_t)p[1] << 8 |
+                              (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+        return ror(word, (addr & 3) * 8);
+    }
     const uint32_t math_offset = aligned - MATH_BASE;
     const uint32_t dma_offset = aligned - DMA_BASE;
     const uint32_t timer_offset = aligned - TIMER_BASE;
@@ -1178,6 +1186,12 @@ static void poll_irq(NtrState *s)
 
 void ntr_execute(NtrState *s)
 {
+    /* Overlay addresses are fixed even when the guest loads new images. */
+    uint32_t first_overlay = UINT32_MAX;
+    for (size_t i = 0; i < s->overlay_count; ++i)
+        if (s->overlays[i].base < first_overlay)
+            first_overlay = s->overlays[i].base;
+
     while (s->pc != NTR_RETURN) {
         if (s->pc == IRQ_RETURN) {
             ntr_multiple(s, 13, 0x500f, 11);
@@ -1188,10 +1202,16 @@ void ntr_execute(NtrState *s)
         poll_irq(s);
         NtrStep step = s->main_step;
         uint32_t pc = s->pc & ~UINT32_C(1);
-        for (size_t i = 0; i < s->overlay_count; ++i) {
+        /* Only a few overlays run at once. Search their compact state bytes
+           so inactive descriptors stay out of the dispatch loop. */
+        for (size_t i = 0; pc >= first_overlay && i < s->overlay_count; ++i) {
+            const uint8_t *active = memchr(s->overlay_state + i, OVERLAY_STARTED,
+                                           s->overlay_count - i);
+            if (!active)
+                break;
+            i = (size_t)(active - s->overlay_state);
             const NtrOverlay *overlay = &s->overlays[i];
-            if (pc >= overlay->base && pc - overlay->base < overlay->size &&
-                s->overlay_state[i] == OVERLAY_STARTED) {
+            if (pc >= overlay->base && pc - overlay->base < overlay->size) {
                 step = overlay->step;
                 break;
             }

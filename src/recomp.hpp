@@ -3,6 +3,7 @@
 #include <boost/json.hpp>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <span>
@@ -114,5 +115,5 @@ struct Options {
 };
 void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& overlays,
               const Arm9Layout& layout, const Catalog& catalog, const Options& options,
-              json::object& report);
+              json::object& report, const std::function<void(std::string_view)>& progress);
 }

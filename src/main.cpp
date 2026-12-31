@@ -2,11 +2,28 @@
 #include "assets.hpp"
 
 #include <charconv>
+#include <cstdio>
+#include <format>
 #include <iostream>
 #include <stdexcept>
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 namespace {
 using namespace ntr;
+
+bool terminal_stderr()
+{
+#ifdef _WIN32
+    return _isatty(_fileno(stderr));
+#else
+    return isatty(fileno(stderr));
+#endif
+}
 
 void usage()
 {
@@ -176,6 +193,15 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         throw std::runtime_error("the supplied references contain no usable SDK signatures");
 
     json::array results;
+    // Count the ARM9 scan, lift, source and image, each extra module, and project output.
+    const size_t total = 5 + rom.overlay_count + layout.autoloads.size();
+    const bool show_progress = recompile && terminal_stderr();
+    size_t step = 0;
+    const auto progress = [&](std::string_view label) {
+        if (show_progress)
+            std::cerr << std::format("[{}/{}] {}\n", ++step, total, label);
+    };
+    progress("Scanning ARM9");
     auto hooks = scan(rom, catalog, results);
     json::object report{{"game_code", rom.game_code}, {"arm9_ram_address", address(rom.base)},
                         {"arm9_image_size", decompressed_size}, {"header_entry", address(rom.entry)},
@@ -237,7 +263,7 @@ void process_rom(int argc, char** argv, int start, bool recompile)
     }
     const auto overlays = read_overlays(input, rom);
     options.rom_path = fs::absolute(input);
-    generate(rom, hooks, overlays, layout, catalog, options, report);
+    generate(rom, hooks, overlays, layout, catalog, options, report, progress);
     size_t native_hooks = 0, runtime_hooks = 0;
     uint64_t lifted = 0;
     size_t issues = 0;
