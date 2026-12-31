@@ -249,6 +249,26 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         if (!explicit_catalog)
             hooks.try_emplace(0x020fa150u, "FS_LoadOverlay");
     }
+    if (rom.game_code == "ADAE" && rom.header[0x1e] == 5 && sdk_version == 0x03027531u &&
+        application_entry == 0x02000c55u && options.entry == application_entry) {
+        options.startup_calls = {0x020ec5ccu, 0x02000b64u, 0x020ec694u};
+        options.cartridge_chip_id = 0x00003fc2u;
+        options.sound_shared_work_command = 29;
+        // Keep NitroFS, card locks and the VRAM allocation tables in guest memory.
+        if (!explicit_catalog) {
+            std::erase_if(hooks, [](const auto& hook) {
+                return hook.second == "CARD_LockRom" || hook.second == "CARD_UnlockRom" ||
+                       hook.second == "FS_SeekFile" || hook.second.starts_with("GX_") ||
+                       hook.second.starts_with("GXS_") || hook.second.starts_with("G3X_");
+            });
+            hooks.try_emplace(0x020d2094u, "FS_LoadOverlay");
+            // Both wrappers finish the image transfer and start it before returning.
+            hooks.try_emplace(0x02006171u, "FS_LoadOverlay");
+            hooks.try_emplace(0x020061a9u, "FS_LoadOverlay");
+            hooks.try_emplace(0x020d2040u, "FS_UnloadOverlay");
+        }
+        options.legacy_card_backup = true;
+    }
     if (kirby_ykwe && options.entry == application_entry) {
         // crt0 configures CP15 and runs the static constructors before NitroMain.
         options.startup_calls = {0x02000a78u, 0x020361e8u};

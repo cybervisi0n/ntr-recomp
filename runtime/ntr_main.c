@@ -102,6 +102,15 @@ static uint8_t *map_memory(uint32_t address, size_t size)
         G3_TABLE(TOON_TABLE, 8), G3_TABLE(TOON_TABLE, 9), G3_TABLE(TOON_TABLE, 10), G3_TABLE(TOON_TABLE, 11),
         G3_TABLE(TOON_TABLE, 12), G3_TABLE(TOON_TABLE, 13), G3_TABLE(TOON_TABLE, 14), G3_TABLE(TOON_TABLE, 15),
         REGISTER(GXSTAT, s_reg_G3X_GXSTAT),
+        G3_TABLE(CLIPMTX_RESULT, 0), G3_TABLE(CLIPMTX_RESULT, 1), G3_TABLE(CLIPMTX_RESULT, 2),
+        G3_TABLE(CLIPMTX_RESULT, 3), G3_TABLE(CLIPMTX_RESULT, 4), G3_TABLE(CLIPMTX_RESULT, 5),
+        G3_TABLE(CLIPMTX_RESULT, 6), G3_TABLE(CLIPMTX_RESULT, 7), G3_TABLE(CLIPMTX_RESULT, 8),
+        G3_TABLE(CLIPMTX_RESULT, 9), G3_TABLE(CLIPMTX_RESULT, 10), G3_TABLE(CLIPMTX_RESULT, 11),
+        G3_TABLE(CLIPMTX_RESULT, 12), G3_TABLE(CLIPMTX_RESULT, 13), G3_TABLE(CLIPMTX_RESULT, 14),
+        G3_TABLE(CLIPMTX_RESULT, 15),
+        G3_TABLE(VECMTX_RESULT, 0), G3_TABLE(VECMTX_RESULT, 1), G3_TABLE(VECMTX_RESULT, 2),
+        G3_TABLE(VECMTX_RESULT, 3), G3_TABLE(VECMTX_RESULT, 4), G3_TABLE(VECMTX_RESULT, 5),
+        G3_TABLE(VECMTX_RESULT, 6), G3_TABLE(VECMTX_RESULT, 7), G3_TABLE(VECMTX_RESULT, 8),
         REGISTER(DISP_1DOT_DEPTH, s_reg_G3X_DISP_1DOT_DEPTH),
         REGISTER(EXMEMCNT, s_reg_MI_EXMEMCNT),
         REGISTER(IF, s_reg_OS_IF),
@@ -272,10 +281,17 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
     }
 }
 
+void ntr_begin_triangles(void);
+
 static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
 {
     SIM_G3_IRMsg_t command = {0};
     switch (op) {
+    case G3OP_BEGIN:
+        if (p[0] == GX_BEGIN_TRIANGLES || p[0] == GX_BEGIN_TRIANGLE_STRIP)
+            ntr_begin_triangles();
+        G3_Begin(p[0]);
+        return;
     case G3OP_SWAP_BUFFERS:
         G3_SwapBuffers(p[0] & 1, (p[0] >> 1) & 1);
         return;

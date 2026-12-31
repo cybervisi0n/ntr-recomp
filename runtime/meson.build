@@ -32,7 +32,7 @@ if get_option('build_target') in ['win64', 'linux']
     endforeach
 endif
 
-executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c',
+executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c', 'ntr_geometry.cpp',
     dependencies: lifted_dep,
     link_args: channel_args,
     link_language: 'cpp',

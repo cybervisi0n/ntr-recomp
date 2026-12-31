@@ -77,7 +77,7 @@ enum {
     VRAM_CONTROL_BASE = 0x04000240, VRAM_CONTROL_END = 0x0400024a,
     DISPLAY_STATUS = 0x04000004, VBLANK_STATUS_IRQ = 1 << 3, IRQ_VBLANK = 1,
     IRQ_PXI_RECV = 1 << 18,
-    IRQ_CARD_COMPLETE = 1 << 19,
+    IRQ_CARD_COMPLETE = 1 << 19, IRQ_GX_FIFO = 1 << 21, GX_STATUS = 0x04000600,
     CARD_REG_BASE = 0x040001a0, CARD_DATA = 0x04100010,
     CARD_CONTROL = 4, CARD_COMMAND = 8, CARD_READY = 1 << 23,
     /* A fallback for guests polling IRQ state, since a host VBlank can block
@@ -89,7 +89,8 @@ enum { DMA_BASE = 0x040000b0, DMA_CHANNEL_SIZE = 12, DMA_CHANNEL_COUNT = 4 };
 enum { TIMER_BASE = 0x04000100, TIMER_SIZE = 4, TIMER_COUNT = 4 };
 enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
-    PXI_FIFO_RECV = 0x04100000, PXI_RTC_TAG = 5, PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
+    PXI_FIFO_RECV = 0x04100000, PXI_NVRAM_TAG = 4, PXI_RTC_TAG = 5,
+    PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
     PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
     TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
@@ -683,6 +684,7 @@ enum {
     CARD_BACKUP_ERASE_PAGE = 10, CARD_BACKUP_ERASE_SECTOR = 11, CARD_BACKUP_ERASE_CHIP = 12,
     CARD_BACKUP_TYPE_EEPROM_4KBIT = 0x0901, CARD_BACKUP_TYPE_EEPROM_64KBIT = 0x0d01,
     CARD_BACKUP_TYPE_EEPROM_512KBIT = 0x1001, CARD_BACKUP_TYPE_FLASH_2MBIT = 0x1202,
+    CARD_BACKUP_TYPE_FLASH_4MBIT = 0x1302,
     CARD_BACKUP_COMMAND_SIZE = 32,
     CARD_BACKUP_SUCCESS = 0, CARD_BACKUP_MISMATCH = 1,
     CARD_BACKUP_INVALID_PARAM = 2, CARD_BACKUP_UNSUPPORTED = 3, CARD_BACKUP_ERROR = 5
@@ -698,7 +700,7 @@ void ntr_init_legacy_card(NtrState *s, NtrCardBackup *backup)
     memset(backup->bytes, 0xff, sizeof(backup->bytes));
     s->pxi->card_backup = backup;
     uint32_t ready = ntr_load(s, PXI_ARM7_READY, 4, 0);
-    ntr_store(s, PXI_ARM7_READY, 4, ready | (1u << PXI_CARD_BACKUP_TAG));
+    ntr_store(s, PXI_ARM7_READY, 4, ready | (1u << PXI_NVRAM_TAG) | (1u << PXI_CARD_BACKUP_TAG));
 }
 
 #ifdef SDK_PORT
@@ -752,6 +754,7 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
         case CARD_BACKUP_TYPE_EEPROM_64KBIT: backup->capacity = 8192; break;
         case CARD_BACKUP_TYPE_EEPROM_512KBIT: backup->capacity = 65536; break;
         case CARD_BACKUP_TYPE_FLASH_2MBIT: backup->capacity = 0x40000; break;
+        case CARD_BACKUP_TYPE_FLASH_4MBIT: backup->capacity = 0x80000; break;
         default: backup->capacity = 0; break;
         }
 #ifdef SDK_PORT
@@ -778,7 +781,7 @@ static unsigned card_backup_transfer(NtrState *s, NtrCardBackup *backup, uint32_
     if (offset > backup->capacity || size > backup->capacity - offset)
         return CARD_BACKUP_INVALID_PARAM;
     if (erase) {
-        if (backup->capacity != 0x40000)
+        if (backup->capacity != 0x40000 && backup->capacity != 0x80000)
             return CARD_BACKUP_UNSUPPORTED;
         const unsigned unit = request == CARD_BACKUP_ERASE_PAGE ? 256 : 65536;
         if (offset % unit || size % unit)
@@ -861,6 +864,51 @@ static void pxi_rtc_request(NtrState *s, unsigned command)
     s->pxi->reply = ((0x8000u | (command << 8) | result) << 6) | PXI_RTC_TAG;
 }
 
+/* Volatile firmware settings. The header points to user settings at
+   0x3fe00 in units of eight bytes. Four Wi-Fi pages precede them. */
+static unsigned nvram_transfer(NtrState *s)
+{
+    enum { WRITE_ENABLE = 0x20, WRITE_DISABLE, READ_STATUS, READ_DATA, FAST_READ, PAGE_WRITE };
+    const uint16_t *p = s->pxi->nvram_packet;
+    const unsigned command = p[0] >> 8;
+    const uint32_t address = ((p[0] & 255u) << 16) | p[1];
+    const uint32_t start = 0x40000 - sizeof(s->pxi->nvram_settings);
+    if (command == WRITE_ENABLE || command == WRITE_DISABLE) {
+        s->pxi->nvram_status = command == WRITE_ENABLE ? 2 : 0;
+        return 0;
+    }
+    if (command == READ_STATUS) {
+        const uint32_t dest = (address << 8) | (p[2] >> 8);
+        if (dest < NTR_RAM_BASE || dest >= NTR_RAM_END)
+            return 2;
+        ntr_store(s, dest, 1, s->pxi->nvram_status);
+        return 0;
+    }
+    const bool write = command == PAGE_WRITE;
+    if (!write && command != READ_DATA && command != FAST_READ)
+        return 1;
+    const uint32_t size = write ? p[2] : ((uint32_t)p[2] << 16) | p[3];
+    const uint32_t buf = write ? ((uint32_t)p[3] << 16) | p[4] : ((uint32_t)p[4] << 16) | p[5];
+    if (buf < NTR_RAM_BASE || buf >= NTR_RAM_END || size > NTR_RAM_END - buf ||
+        address >= 0x40000 || size > 0x40000 - address)
+        return 2;
+    uint8_t *memory = ntr_ptr(s, buf, size);
+    if (write) {
+        if (!s->pxi->nvram_status || address < start || size > 256 - (address & 255u))
+            return 2;
+        memcpy(s->pxi->nvram_settings + (address - start), memory, size);
+        s->pxi->nvram_status = 0;
+    } else if (address >= start) {
+        memcpy(memory, s->pxi->nvram_settings + (address - start), size);
+    } else {
+        static const uint8_t header[0x40] = {[0x20] = 0xc0, [0x21] = 0x7f};
+        if (address >= sizeof(header) || size > sizeof(header) - address)
+            return 2;
+        memcpy(memory, header + address, size);
+    }
+    return 0;
+}
+
 static void pxi_send(NtrState *s, uint32_t message)
 {
     if (!(s->pxi->fifo_control & 0x8000))
@@ -874,6 +922,19 @@ static void pxi_send(NtrState *s, uint32_t message)
     if (message & PXI_FLAG) {
         if (tag == PXI_CARD_BACKUP_TAG && s->pxi->card_backup)
             card_backup_request(s, data);
+        return;
+    }
+    if (tag == PXI_NVRAM_TAG) {
+        const unsigned index = (data >> 16) & 15;
+        if (data & PXI_PACKET_START)
+            memset(s->pxi->nvram_packet, 0, sizeof(s->pxi->nvram_packet));
+        if (index < 6)
+            s->pxi->nvram_packet[index] = (uint16_t)data;
+        if (data & PXI_PACKET_END) {
+            const unsigned command = s->pxi->nvram_packet[0] >> 8;
+            const unsigned result = nvram_transfer(s);
+            s->pxi->reply = ((PXI_PACKET_END | 0x8000u | (command << 8) | result) << 6) | tag;
+        }
         return;
     }
     if (tag == PXI_MIC_TAG) {
@@ -1096,6 +1157,9 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
             value = timer_offset % TIMER_SIZE == 0 ? timer->count : timer->control;
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
         value = (uint32_t)read_little(s->math->registers + math_offset, width);
+    } else if (s->write_io && aligned >= 0x04000400u && aligned < 0x040005ccu) {
+        /* The SDK reads back write-only geometry ports as a write barrier. */
+        value = 0;
     } else if (s->wait_interrupt && (aligned & 0xfffff000u) == 0x04004000u) {
         /* DSi-only configuration registers read as zero on the DS. */
         value = 0;
@@ -1111,6 +1175,10 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
         else
             ntr_fault(s, "unmapped guest address", aligned);
     }
+    /* The host consumes geometry commands synchronously. The FIFO is
+       always empty and below half capacity, including on halfword reads. */
+    if (s->write_io && aligned + width == GX_STATUS + 4)
+        value |= 6u << (width * 8 - 8);
     if (width == 4)
         return ror(value, (addr & 3) * 8);
     if (signed_load && value >> (width * 8 - 1))
@@ -1248,6 +1316,11 @@ static void poll_irq(NtrState *s)
     }
     if (s->pxi && pxi_has_input(s->pxi) && (s->pxi->fifo_control & 0x0400))
         s->irq_pending |= IRQ_PXI_RECV;
+    if (s->write_io && !(s->irq_poll & 63u) && (ntr_load(s, IRQ_ENABLE, 4, 0) & IRQ_GX_FIFO)) {
+        const unsigned mode = ntr_load(s, GX_STATUS, 4, 0) >> 30;
+        if (mode == 1 || mode == 2)
+            s->irq_pending |= IRQ_GX_FIFO;
+    }
     if (!s->irq_pending || (s->cpsr_control & 0x80) ||
         !ntr_load(s, IRQ_MASTER_ENABLE, 4, 0) ||
         !(s->irq_pending & ntr_load(s, IRQ_ENABLE, 4, 0)))

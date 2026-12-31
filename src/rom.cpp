@@ -224,8 +224,11 @@ Arm9Layout read_layout(Rom& rom)
         const auto window = base & ~(dtcm_size - 1);
         const bool dtcm = (window == 0x027c0000 || window == 0x027e0000) &&
                           end <= window + dtcm_size;
-        if ((!itcm && !ram && !dtcm) || (!size && !bss) || size > first - data)
+        if ((!itcm && !ram && !dtcm) || size > first - data)
             throw std::runtime_error("unsupported ARM9 autoload region at " + address(base));
+        // Empty linker sections can sit at the end of main RAM.
+        if (!size && !bss)
+            continue;
         const auto bytes = image.subspan(data - rom.base, size);
         layout.autoloads.push_back({bss, itcm, {rom.game_code, base, base, 0,
                                                Bytes(bytes.begin(), bytes.end())}, dtcm ? window : 0});
@@ -316,8 +319,9 @@ std::vector<Overlay> read_overlays(const fs::path& path, const Rom& main)
         const auto id = u32(ovt, pos), base = u32(ovt, pos + 4), size = u32(ovt, pos + 8);
         const auto bss = u32(ovt, pos + 12), first = u32(ovt, pos + 16), last = u32(ovt, pos + 20);
         const auto file = u32(ovt, pos + 24), flags = u32(ovt, pos + 28);
-        if (!ids.insert(id).second || base < ram_base || base >= ram_end || base % 4 ||
-            !size || uint64_t(base) + size + bss > ram_end || file >= fat.size() / 8 ||
+        const auto limit = base < ram_base ? ram_base : ram_end;
+        if (!ids.insert(id).second || base < 0x01ff8000 || base >= ram_end || base % 4 ||
+            !size || uint64_t(base) + size + bss > limit || file >= fat.size() / 8 ||
             (first != last && (first < base || first > last || last > base + size ||
                                first % 4 || last % 4)))
             throw std::runtime_error("invalid ARM9 overlay " + std::to_string(id));

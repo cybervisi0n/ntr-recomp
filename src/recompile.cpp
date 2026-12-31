@@ -330,9 +330,17 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
         out << "    uint8_t active[sizeof(overlays) / sizeof(overlays[0])] = {0};\n"
                "    state.overlays = overlays;\n    state.overlay_state = active;\n"
                "    state.overlay_count = sizeof(active);\n";
+    const bool itcm_overlays = std::ranges::any_of(overlays, [](const Overlay& overlay) {
+        return overlay.code.base < ram_base;
+    });
+    if (itcm_overlays)
+        out << "    uint8_t itcm[0x8000] = {0};\n";
     std::set<uint32_t> dtcm_windows;
     for (const auto& region : layout.autoloads) {
-        if (region.dtcm_base) {
+        if (itcm_overlays && region.executable) {
+            out << std::format("    uint8_t *mem_{:08x} = itcm + {};\n", region.code.base,
+                               region.code.base - 0x01ff8000u);
+        } else if (region.dtcm_base) {
             if (dtcm_windows.insert(region.dtcm_base).second)
                 out << std::format("    uint8_t mem_{:08x}[{}] = {{0}};\n", region.dtcm_base, dtcm_size);
         } else {
@@ -350,7 +358,7 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
     }
     if (arena_init)
         out << "    uint8_t arena_info[0x4c] = {0};\n";
-    if (!layout.autoloads.empty() || arena_init) {
+    if (!layout.autoloads.empty() || arena_init || itcm_overlays) {
         out << "    const NtrRegion regions[] = {\n";
         if (arena_init)
             out << "        {0x027ffda0u, sizeof(arena_info), arena_info, NULL},\n";
@@ -362,9 +370,12 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
                 continue;
             const auto step = region.executable
                 ? std::format("autoload_{:08x}_step", region.code.base) : "NULL";
-            out << std::format("        {{{}u, sizeof(mem_{:08x}), mem_{:08x}, {}}},\n",
-                               address(region.code.base), region.code.base, region.code.base, step);
+            out << std::format("        {{{}u, {}, mem_{:08x}, {}}},\n",
+                               address(region.code.base), region.code.image.size() + region.bss,
+                               region.code.base, step);
         }
+        if (itcm_overlays)
+            out << "        {0x01ff8000u, sizeof(itcm), itcm, NULL},\n";
         out << "    };\n    state.regions = regions;\n"
                "    state.region_count = sizeof(regions) / sizeof(regions[0]);\n";
         for (const auto& region : layout.autoloads) {
@@ -670,6 +681,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "ntr_fs.c", assets::fs_c);
     write_file(stage.path() / "ntr_sound.c", assets::sound_c);
     write_file(stage.path() / "ntr_main.c", assets::main_c);
+    write_file(stage.path() / "ntr_geometry.cpp", assets::geometry_cpp);
     write_file(stage.path() / "meson.build", assets::meson);
     write_file(stage.path() / "meson.options", assets::meson_options);
     fs::create_directories(stage.path() / "subprojects");

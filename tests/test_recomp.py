@@ -398,16 +398,28 @@ meson.override_dependency('NitroSDK', declare_dependency())
             self.assertEqual(row["hooks"], [{"pc": "0x02000428", "symbol": "FX_AcosIdx"}])
         self.run_native(output, "return x * 2;", 36)
 
+    def test_overlay_runs_from_itcm(self):
+        base = 0x01ff8700
+        load = words(0xe3a07042, 0xe12fff1e)
+        make_catalog(self.catalog, {"symbol": "FS_LoadOverlay", "mode": "arm", "pattern": load.hex(" ")})
+        # Load overlay 3, then call its entry point via BLX.
+        image = words(0xe92d4010, 0xe3a00000, 0xe3a01003, 0xeb000003,
+                      0xe59f3004, 0xe12fff33, 0xe8bd8010, base) + load
+        make_rom(self.rom, image, [(3, base, words(0xe3a0002a, 0xe12fff1e, 0), 4, base + 8)])
+        output = self.directory / "native"
+        command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
+        self.run_native(output, "return x;", 42)
+
     def test_initializes_autoload_data_and_calls_itcm(self):
         itcm, dtcm = 0x01ff8000, 0x027c0000
         branch = 0xea000000 | (((itcm - RAM_BASE - 8) // 4) & 0xffffff)
         code = words(0xe59f0004, 0xe5900000, 0xe12fff1e, dtcm)
         start = RAM_BASE + 0x60
         first = start + len(code) + 4
-        last = first + 24
+        last = first + 36
         params = words(first, last, start, last, last + 4, 0, 0x02004f4f, 0xdec00621, 0x2106c0de)
         image = (words(branch).ljust(0x20, b"\0") + params).ljust(0x60, b"\0")
-        image += code + words(55, itcm, len(code), 0, dtcm, 4, 4)
+        image += code + words(55, itcm, len(code), 0, 0x02400000, 0, 0, dtcm, 4, 4)
         make_rom(self.rom, image)
         output = self.directory / "native"
         command(self.rom, "-o", output, "--strict")
@@ -678,6 +690,60 @@ int main(void)
                         "-o", binary], check=True)
         subprocess.run([binary], check=True, timeout=10)
 
+    def test_firmware_settings_fifo(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "firmware.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static uint8_t ram[NTR_RAM_SIZE];
+static NtrPxi pxi;
+static NtrState s = {.pxi = &pxi, .ram = ram};
+
+static unsigned request(const uint16_t *packet, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        uint32_t data = (i << 16) | packet[i];
+        if (!i) data |= 1u << 25;
+        if (i + 1 == count) data |= 1u << 24;
+        ntr_store(&s, 0x04000188, 4, (data << 6) | 4);
+    }
+    uint32_t reply = ntr_load(&s, 0x04100000, 4, 0);
+    assert((reply & 31) == 4);
+    return (reply >> 6) & 255;
+}
+
+int main(void)
+{
+    ntr_store(&s, 0x04000184, 2, 0x8400);
+    const uint16_t header[] = {0x2300, 0x20, 0, 32, 0x0200, 0};
+    const uint16_t write[] = {0x2503, 0xfa00, 4, 0x0200, 0};
+    const uint16_t read[] = {0x2303, 0xfa00, 0, 4, 0x0200, 8};
+    const uint16_t enable[] = {0x2000};
+    const uint16_t status[] = {0x2202, 0, 0x1000};
+    const uint16_t invalid[] = {0x2303, 0xffff, 0, 4, 0x0200, 8};
+    assert(request(header, 6) == 0);
+    assert(ntr_load(&s, NTR_RAM_BASE, 2, 0) == 0x7fc0);
+    assert(request(write, 5) != 0);
+    assert(request(enable, 1) == 0);
+    assert(request(status, 3) == 0 && ram[16] == 2);
+    assert(request(write, 5) == 0);
+    assert(request(status, 3) == 0 && ram[16] == 0);
+    assert(request(read, 6) == 0);
+    assert(ntr_load(&s, NTR_RAM_BASE + 8, 4, 0) == 0x7fc0);
+    assert(request(invalid, 6) != 0);
+    return 0;
+}
+""")
+        binary = self.directory / ("firmware.exe" if os.name == "nt" else "firmware")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
     def test_card_backup_persists_across_guest_runs(self):
         make_rom(self.rom, words(0xe12fff1e))
         output = self.directory / "native"
@@ -726,6 +792,18 @@ int main(int argc, char **argv)
     ntr_store(&s, 0x04000184, 2, 0x8400);
     ntr_store(&s, 0x04000188, 4, 0x2b);
     assert(request(NTR_RAM_BASE, 0, 0, 0) == 0);
+    if (argc == 3) {
+        ntr_store(&s, NTR_RAM_BASE + 4, 4, 0x1302);
+        assert(request(2, 0, 0, 0) == 0);
+        ntr_store(&s, buf, 4, 42);
+        assert(request(8, buf, 0x7fffc, 4) == 0);
+        assert(request(9, buf, 0x7fffc, 4) == 0);
+        assert(request(7, buf, 0x7fffd, 4) == 2);
+        assert(request(11, 0, 0x70000, 65536) == 0);
+        assert(request(6, 0x7fffc, buf, 4) == 0);
+        assert(ntr_load(&s, buf, 4, 0) == UINT32_MAX);
+        return 0;
+    }
     ntr_store(&s, NTR_RAM_BASE + 4, 4, 0x1001);
     assert(request(2, 0, 0, 0) == 0);
     assert(request(6, 65532, buf, 4) == 0);
@@ -750,6 +828,9 @@ int main(int argc, char **argv)
             subprocess.run([binary, *args], cwd=self.directory, check=True, timeout=10)
             self.assertEqual((self.directory / "save.bin").read_bytes(),
                              b"\xff" * 65532 + words(0x12345678))
+
+        subprocess.run([binary, "flash", "4mbit"], cwd=self.directory, check=True, timeout=10)
+        self.assertEqual((self.directory / "save.bin").stat().st_size, 0x80000)
 
     def test_sound_fifo_forwards_command_lists_and_polls_on_vblank(self):
         make_rom(self.rom, words(0xe12fff1e))

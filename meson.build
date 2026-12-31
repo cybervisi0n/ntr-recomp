@@ -15,6 +15,7 @@ assets.set('ARM_C', fs.read('runtime/ntr_arm.c'))
 assets.set('FS_C', fs.read('runtime/ntr_fs.c'))
 assets.set('SOUND_C', fs.read('runtime/ntr_sound.c'))
 assets.set('MAIN_C', fs.read('runtime/ntr_main.c'))
+assets.set('GEOMETRY_CPP', fs.read('runtime/ntr_geometry.cpp'))
 # Use the selected target as the generated project's overridable default.
 generated_meson = fs.read('runtime/meson.build').replace('@BUILD_TARGET@', get_option('build_target'))
 assets.set('GENERATED_MESON', generated_meson)

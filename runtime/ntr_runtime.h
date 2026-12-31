@@ -77,7 +77,7 @@ typedef struct {
 } NtrTimers;
 
 typedef struct {
-    uint8_t bytes[0x40000];
+    uint8_t bytes[0x80000];
     uint32_t command;
     unsigned awaiting_command_address;
     uint32_t capacity;
@@ -95,6 +95,9 @@ typedef struct {
     unsigned touch_request;
     unsigned touch_frequency;
     unsigned touch_samples_pending;
+    uint16_t nvram_packet[6];
+    uint8_t nvram_status;
+    uint8_t nvram_settings[0x600];
     uint16_t mic_packet[7];
     unsigned power_command, power_argument;
     uint8_t power_registers[5];
