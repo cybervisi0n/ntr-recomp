@@ -166,7 +166,7 @@ static void sample_extended_keys(void)
     sample[1] = (uint8_t)(keys >> 8);
 }
 
-static void init_touch_calibration(void)
+static void init_firmware_settings(void)
 {
     /* The host supplies LCD coordinates as raw samples. Give the guest SDK
        two calibration points whose raw and display coordinates agree. */
@@ -175,6 +175,10 @@ static void init_touch_calibration(void)
         224, 0, 160, 0, 224, 160,
     };
     memcpy(map_memory(0x027ffcd8u, sizeof(points)), points, sizeof(points));
+
+    /* Guest OS_GetMacAddress reads six bytes after the firmware user settings. */
+    const uint8_t *mac = SIM_GetConfigPtr()->macAddr;
+    memcpy(map_memory(0x027ffcf4u, 6), mac, 6);
 }
 
 static const uint8_t *single_extended_obj_palette(uint32_t display, const uint8_t *oam,
@@ -408,7 +412,7 @@ void ntr_sound_finish(void);
 void NitroMain(void)
 {
     TP_Init();
-    init_touch_calibration();
+    init_firmware_settings();
     sample_extended_keys();
     (void)ntr_run_host_io_sound((uint8_t *)HW_MAIN_MEM, map_memory, wait_interrupt,
                                 write_io, ntr_sound_commands);
