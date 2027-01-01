@@ -712,7 +712,9 @@ static bool prepare_backup(NtrCardBackup *backup)
     if (!file)
         return false;
     long length = fseek(file, 0, SEEK_END) == 0 ? ftell(file) : -1;
-    bool ok = length >= 0 && (unsigned long)length <= backup->capacity;
+    /* A title may probe EEPROM after flash. Keep the larger file intact and
+       enforce the selected device bounds in card_backup_transfer. */
+    bool ok = length >= 0;
     if (ok && (unsigned long)length < backup->capacity) {
         size_t missing = backup->capacity - length;
         memset(backup->bytes, 0xff, missing);

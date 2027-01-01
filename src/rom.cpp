@@ -279,6 +279,9 @@ Rom read_rom(const fs::path& path, const fs::path& prepared)
         throw std::runtime_error("invalid ARM9 offset, address, or size");
     Rom rom{{header.begin() + 12, header.begin() + 16}, base, u32(header, 0x24),
             overlay_size / 32, {}, {header.begin(), header.end()}};
+    // Match libntr's header.bin without including ARM9 code from compact ROMs.
+    rom.header.resize(std::min(offset, 0x4000u));
+    read_exact(stream, std::span(rom.header).subspan(header.size()), path);
     if (prepared.empty()) {
         stream.seekg(offset);
         rom.image.resize(size);

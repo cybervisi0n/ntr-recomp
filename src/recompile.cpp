@@ -285,7 +285,7 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
                 std::optional<uint32_t> arena_init)
 {
     out << std::format("\nextern const uint8_t ntr_arm9_image[{}];\n", rom.image.size());
-    out << std::format("extern const uint8_t ntr_rom_header[{}];\n", rom.header.size());
+    out << "extern const uint8_t ntr_rom_header[0x160];\n";
     for (const auto& overlay : overlays) {
         out << std::format("extern const uint8_t overlay_{}_image[];\n", overlay.id);
         out << std::format("void overlay_{}_step(NtrState *s);\n", overlay.id);
@@ -578,7 +578,9 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     progress("Writing ARM9 image");
     std::ofstream image(stage.path() / "arm9_image.c");
     emit_image(image, rom.image, "ntr_arm9_image");
-    emit_image(image, rom.header, "ntr_rom_header");
+    write_file(stage.path() / "header.bin",
+               {reinterpret_cast<const char*>(rom.header.data()), rom.header.size()});
+    emit_image(image, std::span(rom.header).first(0x160), "ntr_rom_header");
     image.close();
     if (!image)
         throw std::runtime_error("could not write arm9_image.c");

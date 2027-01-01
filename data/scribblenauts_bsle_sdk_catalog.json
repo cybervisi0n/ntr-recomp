@@ -20,6 +20,12 @@
       "sha256": "eed07b0c3a5351e90a0250b6c0c0087391ebf52f351d21f1afcee53ad42ff24f"
     },
     {
+      "symbol": "GX_DispOn",
+      "mode": "thumb",
+      "size": 60,
+      "sha256": "2347dac7460711d65071509def57e014ca988637b1e2a0a6d8bf6c4d5fc21ca0"
+    },
+    {
       "symbol": "TP_Init",
       "mode": "thumb",
       "size": 72,

@@ -32,8 +32,10 @@ if get_option('build_target') in ['win64', 'linux']
     endforeach
 endif
 
+header = import('fs').copyfile('header.bin')
 executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c', 'ntr_geometry.cpp',
     dependencies: lifted_dep,
+    link_depends: header,
     link_args: channel_args,
     link_language: 'cpp',
 )

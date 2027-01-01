@@ -56,6 +56,17 @@ class RecompTest(unittest.TestCase):
         self.rom = self.directory / "sample.nds"
         self.catalog = self.directory / "sdk.json"
 
+    def test_extract_rom_header(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        data = self.rom.read_bytes()
+        for size in (0x200, 0x4000):
+            header = bytearray(data[:0x200]).ljust(size, b"\xa5")
+            struct.pack_into("<I", header, 0x20, size)
+            self.rom.write_bytes(header + data[0x200:])
+            output = self.directory / str(size)
+            command(self.rom, "--output", output)
+            self.assertEqual((output / "header.bin").read_bytes(), header)
+
     def run_native(self, output, hook_body, expected):
         header = self.directory / "nitro/fx/fx_trig.h"
         header.parent.mkdir(parents=True)
@@ -831,6 +842,11 @@ int main(int argc, char **argv)
 
         subprocess.run([binary, "flash", "4mbit"], cwd=self.directory, check=True, timeout=10)
         self.assertEqual((self.directory / "save.bin").stat().st_size, 0x80000)
+        # Super Scribblenauts probes a smaller EEPROM after flash.
+        save = self.directory / "save.bin"
+        before = save.read_bytes()
+        subprocess.run([binary, "reload"], cwd=self.directory, check=True, timeout=10)
+        self.assertEqual(save.read_bytes(), before)
 
     def test_sound_fifo_forwards_command_lists_and_polls_on_vblank(self):
         make_rom(self.rom, words(0xe12fff1e))

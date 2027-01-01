@@ -236,6 +236,11 @@ void process_rom(int argc, char** argv, int start, bool recompile)
             options.startup_calls.push_back(0x0200ffc8u);
     }
     if (scribblenauts_bsle && options.entry == application_entry) {
+        // Guest GX_ResetBankFor* and texture uploads read the guest VRAM bank table.
+        if (!explicit_catalog)
+            std::erase_if(hooks, [](const auto& hook) {
+                return hook.second.starts_with("GX_SetBankFor");
+            });
         // The generated startup handles autoloads and BSS. Run the remaining
         // crt0 calls for floating-point state, system setup, and constructors.
         options.startup_calls = {0x0204cf80u, 0x020163b0u, 0x0200adbcu};
