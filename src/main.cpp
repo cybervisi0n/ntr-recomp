@@ -246,6 +246,17 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         options.startup_calls = {0x0204cf80u, 0x020163b0u, 0x0200adbcu};
         options.legacy_card_backup = true;
     }
+    if (rom.game_code == "TCSE" && sdk_version == 0x05057535u && rom.entry == 0x02000800u &&
+        application_entry == 0x02000c74u && options.entry == application_entry) {
+        options.startup_calls = {0x0207b518u, 0x02000cd4u, 0x0207cb08u};
+        options.cartridge_chip_id = 0x00003fc2u; // 64 MiB cartridge.
+        options.legacy_card_backup = true;
+        if (!explicit_catalog) {
+            hooks.try_emplace(0x02006890u, "CARDi_ReadRom");
+            hooks.try_emplace(0x0200ce54u, "FS_LoadOverlay");
+            hooks.try_emplace(0x0200cea8u, "FS_UnloadOverlay");
+        }
+    }
     if (super_scribblenauts_bh2e && options.entry == application_entry) {
         // Configure CP15, initialize the SDK and heap, then run static constructors.
         options.startup_calls = {0x02000a78u, 0x020ded40u, 0x0216e330u};
