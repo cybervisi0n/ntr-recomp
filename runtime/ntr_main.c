@@ -399,6 +399,52 @@ static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
         command.data.numU32 = p[0] << (((texture_param >> 26) & 7) == GX_TEXFMT_COMP4x4);
         break;
 #endif
+    /* Bypass libntr's generic 64-bit argument packing and second decode. */
+    case G3OP_MTX_LOAD_4x4:
+        command.type = DRAW_CMD_G3_LOADMTX44;
+        memcpy(&command.data.mtx44, p, sizeof(command.data.mtx44));
+        break;
+    case G3OP_MTX_LOAD_4x3:
+        command.type = DRAW_CMD_G3_LOADMTX43;
+        memcpy(&command.data.mtx43, p, sizeof(command.data.mtx43));
+        break;
+    case G3OP_MTX_MULT_4x4:
+        command.type = DRAW_CMD_G3_MTXMULT44;
+        memcpy(&command.data.mtx44, p, sizeof(command.data.mtx44));
+        break;
+    case G3OP_MTX_MULT_4x3:
+        command.type = DRAW_CMD_G3_MTXMULT43;
+        memcpy(&command.data.mtx43, p, sizeof(command.data.mtx43));
+        break;
+    case G3OP_MTX_MULT_3x3:
+        command.type = DRAW_CMD_G3_MTXMULT33;
+        memcpy(&command.data.mtx33, p, sizeof(command.data.mtx33));
+        break;
+    case G3OP_MTX_SCALE:
+        G3_Scale(p[0], p[1], p[2]);
+        return;
+    case G3OP_MTX_TRANS:
+        G3_Translate(p[0], p[1], p[2]);
+        return;
+    case G3OP_COLOR:
+        G3_Color((GXRgb)p[0]);
+        return;
+    case G3OP_NORMAL:
+        command.type = DRAW_CMD_G3_NORMAL;
+        command.data.numU32 = p[0];
+        break;
+    case G3OP_TEXCOORD:
+        command.type = DRAW_CMD_G3_TEXCOORD;
+        command.data.numU32 = p[0];
+        break;
+    case G3OP_VTX_10:
+        command.type = DRAW_CMD_G3_VTX10;
+        command.data.numU32 = p[0];
+        break;
+    case G3OP_POLYGON_ATTR:
+        command.type = DRAW_CMD_G3_POLYGONATTR;
+        command.data.numU32 = p[0];
+        break;
     case G3OP_BEGIN:
         if (p[0] == GX_BEGIN_TRIANGLES || p[0] == GX_BEGIN_TRIANGLE_STRIP)
             ntr_begin_triangles();

@@ -71,6 +71,13 @@ const std::map<std::string, Api>& sdk_apis()
             {"DC_InvalidateAll", "DC_StoreAll", "DC_FlushAll", "DC_WaitWriteBufferEmpty",
              "IC_InvalidateAll", "DC_InvalidateRange", "DC_StoreRange", "DC_FlushRange",
              "IC_InvalidateRange"});
+        add("nitro/gx/g3imm.h", Api::none, {"object:MtxFx44"}, {"G3_LoadMtx44"});
+        add("nitro/gx/g3imm.h", Api::none, {"object:MtxFx43"}, {"G3_LoadMtx43", "G3_MultMtx43"});
+        add("nitro/gx/g3imm.h", Api::none, {"fx32", "fx32", "fx32"}, {"G3_Translate", "G3_Scale"});
+        add("nitro/gx/g3imm.h", Api::none, {"GXMtxMode"}, {"G3_MtxMode"});
+        add("nitro/gx/g3imm.h", Api::none, {}, {"G3_Identity", "G3_PushMtx"});
+        add("nitro/gx/g3imm.h", Api::none, {"int"}, {"G3_PopMtx", "G3_StoreMtx", "G3_RestoreMtx"});
+        add("nitro/gx/gx.h", Api::word, {}, {"GX_GetVCount", "GX_IsVBlank", "GX_GetDispSelect"});
         add("nitro/gx/gx.h", Api::none, {}, {"GX_Init", "GX_DispOff", "GX_DispOn"});
         add("nitro/gx/gx.h", Api::none, {"GXDispMode", "GXBGMode", "GXBG0As"}, {"GX_SetGraphicsMode"});
         add("nitro/gx/gx.h", Api::none, {"GXBGMode"}, {"GXS_SetGraphicsMode"});
@@ -98,7 +105,12 @@ const std::map<std::string, Api>& sdk_apis()
             "FS_GetPosition"});
         add(nullptr, Api::none, {"ptr:2", "ptr:2", "u32"},
             {"MI_CpuCopy8", "MIi_CpuCopy16", "MIi_CpuCopy32", "MIi_CpuCopyFast"});
+        add(nullptr, Api::none, {"ptr:2", "u32", "u32"}, {"MIi_CpuSend32"});
         add(nullptr, Api::none, {"ptr:2", "u8", "u32"}, {"MI_CpuFill8"});
+        add(nullptr, Api::none, {"u32", "ptr:2", "u32"},
+            {"MI_SendGXCommand", "MI_SendGXCommandFast"});
+        add(nullptr, Api::none, {"u32", "ptr:2", "u32", "MIDmaCallback", "void *"},
+            {"MI_SendGXCommandAsync", "MI_SendGXCommandAsyncFast"});
         add(nullptr, Api::none, {"u16", "ptr:2", "u32"}, {"MIi_CpuClear16"});
         add(nullptr, Api::none, {"u32", "ptr:2", "u32"},
             {"MIi_CpuClear32", "MIi_CpuClearFast"});
@@ -120,6 +132,19 @@ std::vector<std::string> adapter(const std::string& symbol)
                 "TPData raw = {0};",
                 "TP_GetLatestRawPointInAuto(&raw);",
                 "TP_GetCalibratedPoint(point, &raw);"};
+    }
+    if (symbol.starts_with("MI_SendGXCommand")) {
+        std::vector<std::string> code{"ntr_send32(s, s->r[1], 0x04000400u, s->r[2]);"};
+        // The host FIFO drains synchronously. Tail-call the completion routine
+        // with the original LR so it returns directly to the SDK caller.
+        if (symbol.starts_with("MI_SendGXCommandAsync"))
+            code.insert(code.end(), {"if (s->r[3]) {",
+                "    s->r[0] = ntr_load(s, s->r[13], 4, 0);",
+                "    ntr_jump(s, s->r[3], -1);",
+                "    s->pc = s->next;",
+                "    return;",
+                "}"});
+        return code;
     }
     if (symbol == "OS_GetProcMode")
         return {"s->r[0] = ntr_mrs(s, 0) & 0x1fu;"};
@@ -148,6 +173,7 @@ std::vector<std::string> adapter(const std::string& symbol)
         return {"(void)s;"};
     if (!api.header) {
         static const std::map<std::string, std::string> operations{
+            {"MIi_CpuSend32", "ntr_send32(s, s->r[0], s->r[1], s->r[2]);"},
             {"MI_CpuCopy8", "ntr_mem_copy(s, s->r[0], s->r[1], s->r[2], 1);"},
             {"MI_CpuFill8", "ntr_mem_fill(s, s->r[1], s->r[0], s->r[2], 1);"},
             {"MIi_CpuCopy16", "ntr_mem_copy(s, s->r[0], s->r[1], s->r[2], 2);"},

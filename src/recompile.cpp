@@ -708,7 +708,6 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     fs::create_directories(stage.path() / "subprojects");
     write_file(stage.path() / "subprojects/libntr.wrap", assets::libntr_wrap);
     fs::create_directories(stage.path() / "subprojects/packagefiles");
-    write_file(stage.path() / "subprojects/packagefiles/g3-rendering.patch", assets::g3_rendering);
     if (!options.libntr.empty())
         add_local_libntr(options.libntr, stage.path() / "subprojects/libntr");
 

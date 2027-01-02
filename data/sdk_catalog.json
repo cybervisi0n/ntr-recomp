@@ -2,6 +2,36 @@
   "version": 1,
   "signatures": [
     {
+      "symbol": "MIi_CpuSend32",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "ed10452abe309f9ccabb5a302958ab0346751b510769f47abc86894b97589a5f"
+    },
+    {
+      "symbol": "MI_SendGXCommandAsyncFast",
+      "mode": "arm",
+      "size": 192,
+      "sha256": "4ed4b04cb689ea4f7506c9f5e249af8307bb3c7c6a0d96b515b990626886c7fd"
+    },
+    {
+      "symbol": "MI_SendGXCommandAsync",
+      "mode": "arm",
+      "size": 276,
+      "sha256": "087cc9214c43ebd045cb731e79ba2c6fc5a5497f8c3aab73fa5f8ce583ca0f0c"
+    },
+    {
+      "symbol": "G3_MultMtx43",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "b74b232c687df17d4054809cd13528279fa510e15dd0ce13be70965eef3347d1"
+    },
+    {
+      "symbol": "G3_LoadMtx43",
+      "mode": "arm",
+      "size": 24,
+      "sha256": "8348bb27f0bb0e2587fa68251f881796c6c8ec9766a3c0d56bad58e2f86c38c2"
+    },
+    {
       "symbol": "OS_WaitIrq",
       "mode": "arm",
       "size": 116,

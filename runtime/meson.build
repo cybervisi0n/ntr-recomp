@@ -1,11 +1,19 @@
 project('ntr-recompiled-rom', 'c', 'cpp',
     meson_version: '>=1.3.0',
-    default_options: ['c_std=gnu11', 'build_target=@BUILD_TARGET@'])
+    default_options: ['c_std=gnu11', 'buildtype=debugoptimized', 'build_target=@BUILD_TARGET@'])
 
 # libntr copies matrix results across consecutive C register variables.
 # GCC otherwise reverses their layout in optimized builds.
 if not meson.is_subproject() and meson.get_compiler('c').get_id() == 'gcc'
     add_global_arguments('-fno-toplevel-reorder', language: 'c')
+endif
+
+# Desktop libntr builds sim_vars.c for the build machine, even on native
+# builds. Host-only flags leave GXSTAT inside the clip matrix copy.
+if not meson.is_subproject() and get_option('build_target') in ['linux', 'win64']
+    if meson.get_compiler('c', native: true).get_id() == 'gcc'
+        add_global_arguments('-fno-toplevel-reorder', language: 'c', native: true)
+    endif
 endif
 
 # libntr's build_target option yields to the parent project.

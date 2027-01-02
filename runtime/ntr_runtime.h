@@ -133,6 +133,7 @@ struct NtrState {
 
 NTR_NORETURN void ntr_fault(NtrState *s, const char *reason, uint32_t detail);
 uint8_t *ntr_ptr(NtrState *s, uint32_t addr, size_t size);
+void ntr_send32(NtrState *s, uint32_t source, uint32_t dest, uint32_t size);
 void ntr_mem_copy(NtrState *s, uint32_t source, uint32_t dest, uint32_t size, unsigned width);
 void ntr_mem_fill(NtrState *s, uint32_t value, uint32_t dest, uint32_t size, unsigned width);
 unsigned ntr_texture_block_palette(unsigned mode, const uint16_t *palette, uint16_t colors[4]);

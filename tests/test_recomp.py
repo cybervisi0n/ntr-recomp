@@ -409,6 +409,108 @@ meson.override_dependency('NitroSDK', declare_dependency())
             self.assertEqual(row["hooks"], [{"pc": "0x02000428", "symbol": "FX_AcosIdx"}])
         self.run_native(output, "return x * 2;", 36)
 
+    def test_async_gx_tail_calls_thumb_completion(self):
+        send = words(0xe3a07042, 0xe12fff1e)
+        make_catalog(self.catalog, {"symbol": "MI_SendGXCommandAsync", "mode": "arm",
+                                    "pattern": send.hex(" ")})
+        # Stack argument 41, zero bytes, callback adds one and returns through LR.
+        image = words(0xe3a00029, 0xe92d4001, 0xe3a02000, 0xe59f3004,
+                      0xeb000002, 0xe8bd8002, RAM_BASE + 29, 0x47703001) + send
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
+        self.run_native(output, "return x;", 42)
+
+    def test_halt_and_geometry_fifo_delivery(self):
+        make_rom(self.rom, words(0xef060000, 0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "irq_fifo.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static unsigned waits, writes;
+static uint8_t enabled[4] = {1};
+static uint8_t *map(uint32_t address, size_t size)
+{
+    assert(address == 0x04000210 && size == 4);
+    return enabled;
+}
+static void wait_irq(unsigned clear, uint32_t mask)
+{
+    assert(!clear && mask == 1);
+    ++waits;
+}
+static unsigned fifo(uint32_t address, unsigned width, uint32_t value)
+{
+    assert(address == 0x04000400 && width == 4);
+    const unsigned expected[] = {11, 22, 33, 11, 42, 33, 0};
+    assert(writes < 7 && value == expected[writes]);
+    ++writes;
+    return 1;
+}
+int main(void)
+{
+    uint8_t ram[12] = {11,0,0,0,22,0,0,0,33};
+    uint8_t shadow[4] = {42};
+    NtrRegion region = {.base = NTR_RAM_BASE + 4, .size = 4, .data = shadow};
+    NtrDma dma = {0};
+    NtrState s = {.ram = ram, .dma = &dma, .write_io = fifo, .regions = &region,
+                  .map_memory = map, .irq_vector = 1, .wait_interrupt = wait_irq};
+    assert(ntr_bios_svc(&s, 6) && waits == 1 && s.irq_pending == 1);
+    ntr_halt(&s);
+    assert(waits == 1);
+    for (unsigned i = 0; i < 2; ++i) {
+        s.region_count = i;
+        s.irq_pending = 0;
+        ntr_store(&s, 0x040000b0, 4, NTR_RAM_BASE);
+        ntr_store(&s, 0x040000b4, 4, 0x04000400);
+        ntr_store(&s, 0x040000b8, 4, 0xfc400003);
+        assert(s.irq_pending == 0x100 && writes == 3 * (i + 1));
+    }
+    // NSMB programs DMA from a low address. Exercise both transfer paths.
+    ntr_store(&s, 0x040000b0, 4, 0x20);
+    ntr_store(&s, 0x040000b8, 4, 0xbc400001);
+    assert(writes == 7);
+    ntr_store(&s, 0x040000b4, 4, NTR_RAM_BASE);
+    ntr_store(&s, 0x040000b8, 4, 0x85000001);
+    assert(ntr_load(&s, NTR_RAM_BASE, 4, 0) == 0);
+    assert(ntr_load(&s, 0x040000b8, 4, 0) == 0x05000001);
+}
+""")
+        binary = self.directory / ("irq_fifo.exe" if os.name == "nt" else "irq_fifo")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
+    def test_geometry_fifo_dma_runs_when_enabled(self):
+        # LDM the channel address, source, destination and control, then
+        # program DMA0 with STM. Use a RAM word as the fixed FIFO sink.
+        image = words(0xe28f000c, 0xe890000f, 0xe880000e, 0xe5920000, 0xe12fff1e,
+                      0x040000b0, RAM_BASE + 36, RAM_BASE + 0x400, 0xbc400002,
+                      11, 42)
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        self.run_native(output, "return x;", 42)
+
+    def test_overlay_started_after_guest_read_dispatches_thumb(self):
+        base = RAM_BASE + 0x400
+        start = words(0xe3a07042, 0xe12fff1e)
+        make_catalog(self.catalog, {"symbol": "FS_StartOverlay", "mode": "arm",
+                                    "pattern": start.hex(" ")})
+        # Pass an ARM9 overlay descriptor directly to FS_StartOverlay, then BLX
+        # into Thumb code without a preceding host FS_LoadOverlayImage call.
+        info = words(3, base, 8, 0, base + 4, base + 8, 0, 0, 0, 0, 8)
+        image = words(0xe92d4010, 0xe28f0018, 0xeb000003, 0xe59f3004,
+                      0xe12fff33, 0xe8bd8010, base + 1) + start + info
+        make_rom(self.rom, image, [(3, base, words(0x4770202a, 0), 0, base + 4)])
+        output = self.directory / "native"
+        command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
+        self.run_native(output, "return x;", 42)
+
     def test_overlay_runs_from_itcm(self):
         base = 0x01ff8700
         load = words(0xe3a07042, 0xe12fff1e)

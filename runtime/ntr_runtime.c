@@ -212,8 +212,11 @@ void ntr_halt(NtrState *s)
     } else {
         /* Other ARM9 interrupt sources run in the guest runtime. Yield
            briefly so the guest dispatcher can deliver their pending IRQs. */
-        const struct timespec delay = {.tv_nsec = 100000};
+        const bool timed = s->timers && s->timers->enabled && (enabled & 0x78u);
+        const struct timespec delay = {.tv_nsec = timed ? 100000 : 1000000};
         nanosleep(&delay, NULL);
+        if (timed)
+            update_timers(s);
     }
 }
 
@@ -266,6 +269,9 @@ unsigned ntr_bios_svc(NtrState *s, unsigned service)
         return 1;
     case 0x05: /* VBlankIntrWait */
         ntr_wait_irq(s, 1, 1);
+        return 1;
+    case 0x06: /* Halt */
+        ntr_halt(s);
         return 1;
     case 0x0b: /* CpuSet */
     case 0x0c: { /* CpuFastSet */
@@ -614,6 +620,31 @@ static void timer_store(NtrState *s, unsigned offset, unsigned width, uint32_t v
     s->timers->enabled = (s->timers->enabled & ~bit) | ((value & 0x80) ? bit : 0);
 }
 
+/* Stream contiguous RAM directly to the host FIFO. A mapped region
+   can shadow part of RAM, so keep split transfers on the scalar path. */
+void ntr_send32(NtrState *s, uint32_t source, uint32_t dest, uint32_t size)
+{
+    const uint32_t units = size / 4;
+    bool direct = dest >= 0x04000400u && dest < 0x04000440u && !(dest & 3) &&
+                  s->write_io && source >= NTR_RAM_BASE && source < NTR_RAM_END &&
+                  !(source & 3) && units <= (NTR_RAM_END - source) / 4;
+    for (size_t j = 0; direct && j < s->region_count; ++j) {
+        const NtrRegion *region = &s->regions[j];
+        if (region->base < source + units * 4 && region->base + region->size > source)
+            direct = false;
+    }
+    for (uint32_t i = 0; i < units; ++i, source += 4) {
+        if (direct) {
+            const uint8_t *p = s->ram + (source - NTR_RAM_BASE);
+            const uint32_t value = (uint32_t)read_little(p, 4);
+            if (!s->write_io(dest, 4, value))
+                write_little(ntr_ptr(s, dest, 4), 4, value);
+        } else {
+            ntr_store(s, dest, 4, ntr_load(s, source, 4, 0));
+        }
+    }
+}
+
 #define DMA_ENABLE UINT32_C(0x80000000)
 
 static void run_dma(NtrState *s, unsigned channel, unsigned timing)
@@ -631,11 +662,23 @@ static void run_dma(NtrState *s, unsigned channel, unsigned timing)
     const int step[] = {(int)width, -(int)width, 0, (int)width};
     if (!repeat)
         write_little(regs + 8, 4, control & ~DMA_ENABLE);
-    for (uint32_t i = 0; i < (count ? count : 0x200000u); ++i) {
+    const uint32_t units = count ? count : 0x200000u;
+    uint32_t i = 0;
+    if (source >= NTR_RAM_BASE && width == 4 && src_mode == 0 && dst_mode == 2 &&
+        dest >= 0x04000400u && dest < 0x04000440u) {
+        ntr_send32(s, source, dest, units * 4);
+        source += units * 4;
+        i = units;
+    }
+    for (; i < units; ++i) {
         /* ARM9 DMA cannot write to the low-address TCM window. The SDK
            stops channel 0 by issuing a one-word transfer to address zero. */
-        if (dest >= NTR_RAM_BASE)
-            ntr_store(s, dest, width, ntr_load(s, source, width, 0));
+        if (dest >= NTR_RAM_BASE) {
+            /* DMA cannot read ARM9 TCM either. Approximate the undriven
+               bus with zero without relaxing CPU address checks. */
+            uint32_t value = source < NTR_RAM_BASE ? 0 : ntr_load(s, source, width, 0);
+            ntr_store(s, dest, width, value);
+        }
         source += step[src_mode];
         dest += step[dst_mode];
     }
@@ -1139,10 +1182,16 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
     if (width == 2 && (addr & 1))
         ntr_fault(s, "unaligned halfword load", addr);
     const uint32_t aligned = width == 4 ? addr & ~UINT32_C(3) : addr;
-    /* Instruction fetches and word loads in main RAM need no device checks.
+    /* Instruction fetches and data loads in main RAM need no device checks.
        Keep mapped regions ahead of RAM, including any autoload windows. */
-    if (width == 4 && aligned - NTR_RAM_BASE < NTR_RAM_SIZE) {
-        const uint8_t *p = mapped_pointer(s, aligned, 4);
+    if (aligned - NTR_RAM_BASE < NTR_RAM_SIZE) {
+        const uint8_t *p = mapped_pointer(s, aligned, width);
+        if (width == 1)
+            return signed_load ? (uint32_t)(int8_t)p[0] : p[0];
+        if (width == 2) {
+            const uint16_t half = p[0] | (uint16_t)p[1] << 8;
+            return signed_load ? (uint32_t)(int16_t)half : half;
+        }
         const uint32_t word = (uint32_t)p[0] | (uint32_t)p[1] << 8 |
                               (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
         return ror(word, (addr & 3) * 8);
@@ -1222,6 +1271,10 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
     if (width == 2 && (addr & 1))
         ntr_fault(s, "unaligned halfword store", addr);
     const uint32_t aligned = width == 4 ? addr & ~UINT32_C(3) : addr;
+    if (aligned - NTR_RAM_BASE < NTR_RAM_SIZE) {
+        write_little(mapped_pointer(s, aligned, width), width, value);
+        return;
+    }
     const uint32_t math_offset = aligned - MATH_BASE;
     const uint32_t dma_offset = aligned - DMA_BASE;
     const uint32_t timer_offset = aligned - TIMER_BASE;
