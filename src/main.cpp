@@ -214,6 +214,25 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         std::cout << json::serialize(report) << '\n';
         return;
     }
+    if (rom.game_code == "YQUE" && sdk_version == 0x04027531u && options.entry == 0x02000bccu) {
+        options.startup_calls = {0x02000a78u, 0x020226b4u, 0x02000b60u, 0x02023e34u};
+        options.cartridge_chip_id = 0x00007fc2u; // 128 MiB cartridge.
+        options.legacy_card_backup = true;
+        // The SDK places its arena immediately after the ITCM image.
+        for (auto& region : layout.autoloads)
+            if (region.code.base == 0x01ff8000u && region.code.image.size() == 0x680)
+                region.bss = 0x8000 - 0x680;
+        // Keep file positions and VRAM bank assignments in guest SDK state.
+        if (!explicit_catalog) {
+            std::erase_if(hooks, [](const auto& hook) {
+                const auto& name = hook.second;
+                return name.starts_with("FS_") || name.starts_with("GX_") ||
+                       name.starts_with("GXS_") || name.starts_with("G3X_");
+            });
+            hooks.emplace(0x0200fa58u, "FS_StartOverlay");
+            hooks.emplace(0x0200fc3cu, "FS_UnloadOverlayImage");
+        }
+    }
     if (yoshi_ayie && !explicit_catalog) {
         // The guest backup routines share their card state with these ROM entry points.
         std::erase_if(hooks, [](const auto& hook) {
