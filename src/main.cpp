@@ -246,6 +246,20 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         options.startup_calls = {0x0204cf80u, 0x020163b0u, 0x0200adbcu};
         options.legacy_card_backup = true;
     }
+    if (rom.game_code == "CPUE" && sdk_version == 0x04027531u &&
+        application_entry == 0x02000c89u && options.entry == application_entry) {
+        options.cartridge_chip_id = 0x00007fc2u; // 128 MiB Platinum cartridge.
+        options.legacy_card_backup = true;
+        if (!explicit_catalog) {
+            // Keep guest file handles and VRAM allocation tables consistent.
+            std::erase_if(hooks, [](const auto& hook) {
+                return hook.second.starts_with("FS_") || hook.second.starts_with("GX_");
+            });
+            // Both synchronous and asynchronous loads finish in FS_StartOverlay.
+            hooks.try_emplace(0x020c8974u, "FS_StartOverlay");
+            hooks.try_emplace(0x020c8bbcu, "FS_UnloadOverlay");
+        }
+    }
     if (rom.game_code == "TCSE" && sdk_version == 0x05057535u && rom.entry == 0x02000800u &&
         application_entry == 0x02000c74u && options.entry == application_entry) {
         options.startup_calls = {0x0207b518u, 0x02000cd4u, 0x0207cb08u};
