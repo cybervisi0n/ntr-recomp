@@ -91,7 +91,7 @@ enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
     PXI_FIFO_RECV = 0x04100000, PXI_NVRAM_TAG = 4, PXI_RTC_TAG = 5,
     PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
-    PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_FLAG = 1 << 5,
+    PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_WVR_TAG = 15, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
     TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
     SND_COMMAND_SIZE = 24, SND_COMMAND_COUNT = 256
@@ -949,6 +949,12 @@ static void pxi_send(NtrState *s, uint32_t message)
             card_backup_request(s, data);
         return;
     }
+    /* Acknowledge wireless VRAM startup and shutdown. The ARM9 manages
+       the VRAM banks. No wireless hardware is attached on the host. */
+    if (tag == PXI_WVR_TAG && (data == 0x10000 || data == 0x20000)) {
+        s->pxi->reply = message;
+        return;
+    }
     if (tag == PXI_NVRAM_TAG) {
         const unsigned index = (data >> 16) & 15;
         if (data & PXI_PACKET_START)
@@ -1245,8 +1251,12 @@ void ntr_store(NtrState *s, uint32_t addr, unsigned width, uint32_t value)
     } else if (s->dma && dma_offset <= sizeof(s->dma->registers) - width) {
         write_little(s->dma->registers + dma_offset, width, value);
         const unsigned channel = dma_offset / DMA_CHANNEL_SIZE;
-        if (channel < DMA_CHANNEL_COUNT && dma_offset % DMA_CHANNEL_SIZE + width == DMA_CHANNEL_SIZE)
+        if (channel < DMA_CHANNEL_COUNT && dma_offset % DMA_CHANNEL_SIZE + width == DMA_CHANNEL_SIZE) {
             run_dma(s, channel, 0);
+            /* The host consumes geometry FIFO writes synchronously, so a
+               FIFO-triggered DMA can transfer its entire buffer now. */
+            run_dma(s, channel, 7);
+        }
     } else if (s->timers && width >= 2 && timer_offset < TIMER_SIZE * TIMER_COUNT) {
         timer_store(s, timer_offset, width, value);
     } else if (s->math && math_offset <= sizeof(s->math->registers) - width) {
@@ -1543,6 +1553,10 @@ void ntr_overlay_start(NtrState *s, uint32_t info)
     size_t index = overlay_from_info(s, info);
     if (index == s->overlay_count)
         ntr_fault(s, "unknown overlay info", info);
+    /* A guest-side asynchronous read bypasses ntr_overlay_image. Install
+       the expanded image before dispatching its initializers. */
+    if (s->overlay_state[index] == OVERLAY_ABSENT)
+        load_overlay(s, index);
     start_overlay(s, index);
 }
 

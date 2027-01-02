@@ -265,6 +265,24 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         if (!explicit_catalog)
             hooks.try_emplace(0x020fa150u, "FS_LoadOverlay");
     }
+    if (rom.game_code == "AMCE" && sdk_version == 0x030028a0u &&
+        application_entry == 0x02003000u && options.entry == application_entry) {
+        options.cartridge_chip_id = 0x00001fc2u;
+        options.legacy_card_backup = true;
+        options.sound_shared_work_command = 29;
+        options.wireless_vram = true;
+        // Guest NitroFS and backup operations share the same card lock and file state.
+        // Guest texture uploads also depend on the SDK VRAM bank allocation table.
+        if (!explicit_catalog) {
+            std::erase_if(hooks, [](const auto& hook) {
+                return hook.second == "CARD_LockRom" || hook.second == "CARD_UnlockRom" ||
+                       hook.second == "FS_SeekFile" || hook.second.starts_with("GX_SetBankFor");
+            });
+            // AMCE streams overlay images asynchronously before FS_StartOverlay.
+            hooks.try_emplace(0x02005314u, "FS_StartOverlay");
+            hooks.try_emplace(0x02005144u, "FS_UnloadOverlay");
+        }
+    }
     if (rom.game_code == "ADAE" && rom.header[0x1e] == 5 && sdk_version == 0x03027531u &&
         application_entry == 0x02000c55u && options.entry == application_entry) {
         options.startup_calls = {0x020ec5ccu, 0x02000b64u, 0x020ec694u};

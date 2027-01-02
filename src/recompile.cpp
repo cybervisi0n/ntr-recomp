@@ -404,7 +404,8 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "            memcpy(header, ntr_rom_header, sizeof(ntr_rom_header));\n"
            "        if (wait_interrupt && map_memory(0x027fff8cu, 4)) {\n"
            "            state.pxi = &pxi;\n"
-           "            ntr_store(&state, 0x027fff8cu, 4, 0x33e0u);\n";
+           "            ntr_store(&state, 0x027fff8cu, 4, "
+        << (options.wireless_vram ? "0xb3e0u" : "0x33e0u") << ");\n";
     if (options.legacy_card_backup)
         out << "            ntr_init_legacy_card(&state, &card_backup);\n";
     if (options.cartridge_chip_id)
@@ -706,6 +707,8 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     write_file(stage.path() / "meson.options", assets::meson_options);
     fs::create_directories(stage.path() / "subprojects");
     write_file(stage.path() / "subprojects/libntr.wrap", assets::libntr_wrap);
+    fs::create_directories(stage.path() / "subprojects/packagefiles");
+    write_file(stage.path() / "subprojects/packagefiles/g3-rendering.patch", assets::g3_rendering);
     if (!options.libntr.empty())
         add_local_libntr(options.libntr, stage.path() / "subprojects/libntr");
 

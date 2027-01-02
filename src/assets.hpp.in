@@ -16,4 +16,5 @@ inline constexpr std::string_view geometry_cpp = R"NTR_ASSET(@GEOMETRY_CPP@)NTR_
 inline constexpr std::string_view meson = R"NTR_ASSET(@GENERATED_MESON@)NTR_ASSET";
 inline constexpr std::string_view meson_options = R"NTR_ASSET(@GENERATED_OPTIONS@)NTR_ASSET";
 inline constexpr std::string_view libntr_wrap = R"NTR_ASSET(@LIBNTR_WRAP@)NTR_ASSET";
+inline constexpr std::string_view g3_rendering = R"NTR_ASSET(@G3_RENDERING@)NTR_ASSET";
 }

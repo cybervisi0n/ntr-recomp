@@ -36,6 +36,7 @@ graphics_args = []
 if get_option('build_target') in ['win64', 'linux']
     wrap_args += ['-Wl,--wrap=_Z15G2SIM_PlotPixelPhhhhjji']
     wrap_args += ['-Wl,--wrap=_ZN3SIM2G34Util10DecodeTex4EPhPtS2_jjh']
+    wrap_args += ['-Wl,--wrap=_ZN3SIM2G311GlobalState13SubmitPolygonEi']
     graphics_args += ['-DNTR_WRAP_GRAPHICS']
     foreach reg : ['CNT', 'CNT_VOL_16', 'CNT_VOL', 'CNT_PAN', 'TMR']
         wrap_args += ['-Wl,--wrap=s_reg_SND_SOUND0' + reg]
@@ -48,5 +49,6 @@ executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c', 'ntr_geometry.cpp'
     link_depends: header,
     link_args: wrap_args,
     c_args: graphics_args,
+    cpp_args: graphics_args,
     link_language: 'cpp',
 )
