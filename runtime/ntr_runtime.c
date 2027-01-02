@@ -1169,7 +1169,7 @@ static void pxi_send(NtrState *s, uint32_t message)
 
 static bool pxi_has_input(const NtrPxi *pxi)
 {
-    return pxi->reply || pxi->wm_reply || pxi->touch_samples_pending;
+    return pxi->alarm_reply || pxi->reply || pxi->wm_reply || pxi->touch_samples_pending;
 }
 
 static void cartridge_read(NtrState *s, uint32_t offset, uint8_t *dest, uint32_t size);
@@ -1274,6 +1274,10 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
         if (!value && s->pxi->wm_reply) {
             value = s->pxi->wm_reply;
             s->pxi->wm_reply = 0;
+        }
+        if (!value && s->pxi->alarm_reply) {
+            value = s->pxi->alarm_reply;
+            s->pxi->alarm_reply = 0;
         }
         if (!value && s->pxi->touch_samples_pending) {
             --s->pxi->touch_samples_pending;
@@ -1452,6 +1456,31 @@ void ntr_multiple(NtrState *s, unsigned base, unsigned mask, unsigned flags)
 
 enum { OVERLAY_ABSENT, OVERLAY_LOADED, OVERLAY_STARTED };
 
+uint64_t ntr_sound_ticks(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return 0;
+    // NitroSDK OSTick uses the system clock divided by 64.
+    const uint64_t hz = 33513982;
+    return ((uint64_t)now.tv_sec * hz + now.tv_nsec * hz / 1000000000) / 64;
+}
+
+static void poll_sound_alarms(NtrPxi *pxi)
+{
+    const uint64_t now = ntr_sound_ticks();
+    for (unsigned i = 0; i < 8; ++i) {
+        if (!(pxi->active_alarms & (1u << i)) || now < pxi->alarms[i].deadline)
+            continue;
+        pxi->alarm_reply = ((pxi->alarms[i].id << 8 | i) << 6) | PXI_SOUND_TAG;
+        if (pxi->alarms[i].period)
+            pxi->alarms[i].deadline += pxi->alarms[i].period;
+        else
+            pxi->active_alarms &= ~(1u << i);
+        break;
+    }
+}
+
 static void poll_irq(NtrState *s)
 {
     if (!s->irq_vector || !s->wait_interrupt)
@@ -1464,6 +1493,8 @@ static void poll_irq(NtrState *s)
             (ntr_load(s, DISPLAY_STATUS, 2, 0) & VBLANK_STATUS_IRQ))
             ntr_wait_irq(s, 0, IRQ_VBLANK);
     }
+    if (!(s->irq_poll & 1023u) && s->pxi && s->pxi->active_alarms && !s->pxi->alarm_reply)
+        poll_sound_alarms(s->pxi);
     if (s->pxi && pxi_has_input(s->pxi) && (s->pxi->fifo_control & 0x0400))
         s->irq_pending |= IRQ_PXI_RECV;
     if (s->write_io && !(s->irq_poll & 63u) && (ntr_load(s, IRQ_ENABLE, 4, 0) & IRQ_GX_FIFO)) {

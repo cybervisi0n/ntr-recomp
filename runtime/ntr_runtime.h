@@ -86,6 +86,13 @@ typedef struct {
 typedef struct {
     NtrCardBackup *card_backup;
     uint32_t sound_work;
+    struct {
+        uint64_t deadline;
+        uint32_t delay, period;
+        uint8_t id;
+    } alarms[8];
+    uint8_t active_alarms;
+    uint32_t alarm_reply;
     NtrSoundCommands sound_commands;
     unsigned sound_shared_work_command;
     uint16_t fifo_control;
@@ -167,6 +174,7 @@ void ntr_execute(NtrState *s);
 void ntr_init_legacy_card(NtrState *s, NtrCardBackup *backup);
 unsigned ntr_arm_guard(NtrState *s, uint32_t expected);
 void ntr_thumb_guard(NtrState *s, uint32_t expected, unsigned size);
+uint64_t ntr_sound_ticks(void);
 void ntr_untranslated(NtrState *s, uint32_t base, uint32_t size);
 uint32_t ntr_overlay_info(NtrState *s, uint32_t info, uint32_t target, uint32_t id);
 uint32_t ntr_overlay_image(NtrState *s, uint32_t info);

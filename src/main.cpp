@@ -1,20 +1,71 @@
 #include "recomp.hpp"
 #include "assets.hpp"
 
+#include <cerrno>
 #include <charconv>
 #include <cstdio>
 #include <format>
 #include <iostream>
 #include <stdexcept>
+#include <system_error>
 
 #ifdef _WIN32
 #include <io.h>
+#include <process.h>
 #else
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
 namespace {
 using namespace ntr;
+
+int run_meson(std::vector<fs::path> arguments)
+{
+#ifdef _WIN32
+    // The Windows CRT joins argv into a single command line without quoting.
+    std::vector<const wchar_t*> argv{L"meson"};
+    for (auto& arg : arguments) {
+        if (arg.native().find_first_of(L" \t") != std::wstring::npos)
+            arg = L"\"" + arg.native() + L"\"";
+        argv.push_back(arg.c_str());
+    }
+    argv.push_back(nullptr);
+    const auto result = _wspawnvp(_P_WAIT, L"meson", argv.data());
+    if (result == -1)
+        throw std::system_error(errno, std::generic_category(), "could not start meson");
+    return static_cast<int>(result);
+#else
+    char program[] = "meson";
+    std::vector<char*> argv{program};
+    for (const auto& arg : arguments)
+        argv.push_back(const_cast<char*>(arg.c_str()));
+    argv.push_back(nullptr);
+    pid_t pid;
+    if (int error = posix_spawnp(&pid, program, nullptr, nullptr, argv.data(), environ))
+        throw std::system_error(error, std::generic_category(), "could not start meson");
+    int status;
+    while (waitpid(pid, &status, 0) == -1) {
+        if (errno != EINTR)
+            throw std::system_error(errno, std::generic_category(), "waiting for meson");
+    }
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+#endif
+}
+
+int compile_project(const fs::path& directory)
+{
+    if (!fs::is_regular_file(directory / "meson.build"))
+        throw std::runtime_error("missing meson.build in " + directory.string());
+    const auto project = fs::canonical(directory);
+    const auto build = project / "build";
+    if (!fs::is_regular_file(build / "meson-private/coredata.dat")) {
+        if (int error = run_meson({"setup", build, project}))
+            return error;
+    }
+    return run_meson({"compile", "-C", build});
+}
 
 bool terminal_stderr()
 {
@@ -30,6 +81,8 @@ void usage()
     std::cout <<
         "Usage:\n"
         "  ntr-recomp ROM.nds --output DIR [OPTIONS]\n"
+        "  ntr-recomp compile DIR  (set up and compile DIR/build with Meson)\n"
+        "  ntr-recomp update DIR  (refresh runtime sources, keeping build and saves)\n"
         "  ntr-recomp recompile ROM.nds --output DIR [OPTIONS]\n"
         "  ntr-recomp scan ROM.nds [--catalog FILE] [--reference ELF]\n"
         "  ntr-recomp signatures --elf ELF | --rom ROM.nds --symbols MAP\n"
@@ -416,6 +469,15 @@ int main(int argc, char** argv)
         } else if (command == "sdk" && argc == 2) {
             for (const auto& [name, _] : ntr::sdk_apis())
                 std::cout << name << '\n';
+        } else if (command == "compile") {
+            if (argc != 3 || !*argv[2])
+                throw std::runtime_error("usage: ntr-recomp compile DIR");
+            return compile_project(argv[2]);
+        } else if (command == "update") {
+            if (argc != 3 || !*argv[2])
+                throw std::runtime_error("usage: ntr-recomp update DIR");
+            const auto count = ntr::update_runtime(argv[2]);
+            std::cout << "Updated " << count << " runtime files in " << argv[2] << '\n';
         } else if (command == "signatures") {
             build_catalog(argc, argv);
         } else if (command == "scan" || command == "recompile") {

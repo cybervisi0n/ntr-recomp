@@ -56,6 +56,65 @@ class RecompTest(unittest.TestCase):
         self.rom = self.directory / "sample.nds"
         self.catalog = self.directory / "sdk.json"
 
+    @unittest.skipUnless(shutil.which("meson"), "Meson unavailable")
+    def test_compile_project(self):
+        project = self.directory / "sample & project"
+        project.mkdir()
+        build = project / "build"
+        build.mkdir()
+        save = build / "game.sav"
+        save.write_bytes(b"saved")
+        meson = project / "meson.build"
+        meson.write_text("project('sample', 'c')\nexecutable('sample', 'main.c')\n")
+        source = project / "main.c"
+        source.write_text("int main(void) { return 0; }\n")
+        command("compile", project)
+        self.assertTrue((build / ("sample.exe" if os.name == "nt" else "sample")).is_file())
+        source.write_text("#error compilation failed\n")
+        self.assertNotEqual(command("compile", project, check=False).returncode, 0)
+        source.write_text("int main(void) { return 1; }\n")
+        command("compile", project)
+        self.assertEqual(save.read_bytes(), b"saved")
+
+    @unittest.skipUnless(shutil.which("meson"), "Meson unavailable")
+    def test_compile_setup_failure(self):
+        (self.directory / "meson.build").write_text("project('sample')\nerror('stop')\n")
+        self.assertNotEqual(command("compile", self.directory, check=False).returncode, 0)
+
+    def test_update_runtime(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        project = self.directory / "existing project"
+        command(self.rom, "-o", project)
+        self.rom.unlink()
+        (project / "build").mkdir()
+        (project / "build/game.sav").write_bytes(b"save data")
+        (project / "build/build.ninja").write_text("existing build")
+        (project / "meson.options").write_text("# local settings")
+
+        def snapshot():
+            return {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+
+        original = snapshot()
+        for path in project.glob("ntr_*"):
+            path.write_text("old runtime")
+        (project / "ntr_sound.c").unlink()
+        command("update", project)
+        self.assertEqual(snapshot(), original)
+        self.assertIn("Updated 0 runtime files", command("update", project).stdout)
+
+    def test_update_rejects_invalid_targets(self):
+        self.assertNotEqual(command("update", self.directory, check=False).returncode, 0)
+        make_rom(self.rom, words(0xe12fff1e))
+        project = self.directory / "project"
+        command(self.rom, "-o", project)
+        header = project / "ntr_runtime.h"
+        header.write_text("old header")
+        invalid = project / "ntr_arm.c"
+        invalid.unlink()
+        invalid.mkdir()
+        self.assertNotEqual(command("update", project, check=False).returncode, 0)
+        self.assertEqual(header.read_text(), "old header")
+
     def test_extract_rom_header(self):
         make_rom(self.rom, words(0xe12fff1e))
         data = self.rom.read_bytes()
@@ -551,6 +610,22 @@ int main(void)
         report = json.loads((output / "report.json").read_text())
         self.assertEqual(report["arm9_sdk_version"], "0x02004f4f")
         self.assertEqual(report["autoloads"][0]["lifted_instructions"], 3)
+        self.run_native(output, "return x;", 55)
+
+    def test_executes_arm_code_copied_to_itcm_bss(self):
+        itcm = 0x01ff8000
+        # Load two instructions from the literal pool, copy them past the
+        # autoload image, and branch indirectly into the new code.
+        code = words(0xe59f100c, 0xe59f200c, 0xe59f300c, 0xe881000c, 0xe12fff11,
+                     itcm + 4, 0xe3a00037, 0xe12fff1e)
+        start = RAM_BASE + 0x60
+        first = start + 4
+        last = first + 12
+        params = words(first, last, start, last, last, 0, 0x02004f4f, 0xdec00621, 0x2106c0de)
+        image = (code + params).ljust(0x60, b"\0") + words(0xe12fff1e, itcm, 4, 8)
+        make_rom(self.rom, image)
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
         self.run_native(output, "return x;", 55)
 
     def test_card_hook_reads_raw_bytes_beyond_the_arm9_image(self):

@@ -332,8 +332,27 @@ static void execute_command(NtrState *s, unsigned id, const uint32_t a[4])
         if (a[0] < SND_GLOBAL_VARIABLE_NUM)
             shared_work.globalVariable[a[0]] = (s16)a[1];
         break;
+    case SND_COMMAND_SETUP_ALARM:
+        if (a[0] < 8) {
+            s->pxi->alarms[a[0]].delay = a[1];
+            s->pxi->alarms[a[0]].period = a[2];
+            s->pxi->alarms[a[0]].id = a[3];
+        }
+        break;
     case SND_COMMAND_START_TIMER:
     case SND_COMMAND_STOP_TIMER:
+        for (unsigned i = 0; i < 8; ++i) {
+            if (!(a[2] & (1u << i)))
+                continue;
+            if (id == SND_COMMAND_START_TIMER) {
+                s->pxi->alarms[i].deadline = ntr_sound_ticks() + s->pxi->alarms[i].delay;
+                s->pxi->active_alarms |= 1u << i;
+            } else {
+                s->pxi->active_alarms &= ~(1u << i);
+            }
+        }
+        channel_command(s, id, a);
+        break;
     case SND_COMMAND_SETUP_CHANNEL_PCM:
     case SND_COMMAND_SETUP_CHANNEL_PSG:
     case SND_COMMAND_SETUP_CHANNEL_NOISE:
@@ -365,7 +384,7 @@ static void execute_command(NtrState *s, unsigned id, const uint32_t a[4])
         invalidate(s, id, a[0], a[1]);
         break;
     default:
-        /* Capture, alarm delivery, output routing and driver snapshots need
+        /* Capture, output routing and driver snapshots need
            additional guest integration beyond the playback mixer. */
         break;
     }

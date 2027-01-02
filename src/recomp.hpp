@@ -116,6 +116,7 @@ struct Options {
     uint32_t cartridge_chip_id = 0;
     unsigned sound_shared_work_command = 26;
 };
+size_t update_runtime(const fs::path& directory);
 void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& overlays,
               const Arm9Layout& layout, const Catalog& catalog, const Options& options,
               json::object& report, const std::function<void(std::string_view)>& progress);

@@ -12,6 +12,16 @@
 
 namespace ntr {
 namespace {
+constexpr std::pair<const char*, std::string_view> runtime_files[] = {
+    {"ntr_runtime.h", assets::runtime_h},
+    {"ntr_runtime.c", assets::runtime_c},
+    {"ntr_arm.c", assets::arm_c},
+    {"ntr_fs.c", assets::fs_c},
+    {"ntr_sound.c", assets::sound_c},
+    {"ntr_main.c", assets::main_c},
+    {"ntr_geometry.cpp", assets::geometry_cpp},
+};
+
 constexpr unsigned page_bits = 10;
 
 struct Plan {
@@ -195,7 +205,7 @@ void emit_image(std::ostream& out, std::span<const uint8_t> bytes, std::string_v
 }
 
 void emit_source(std::ostream& out, const Rom& rom, const Hooks& hooks, const Plan& plan,
-                 const Options& options, std::string_view step)
+                 const Options& options, std::string_view step, size_t bss = 0)
 {
     std::set<std::string_view> headers;
     for (const auto& [_, name] : hooks)
@@ -210,8 +220,9 @@ void emit_source(std::ostream& out, const Rom& rom, const Hooks& hooks, const Pl
         names.try_emplace(symbol.pc, symbol.name);
     for (const auto& [pc, name] : hooks)
         names[pc] = name;
+    // An executable autoload can receive more code in its zero-filled tail at runtime.
     const auto fallback = std::format("ntr_untranslated(s, {}u, {}u); return;\n    }}\n}}\n",
-                                      address(rom.base), rom.image.size());
+                                      address(rom.base), rom.image.size() + bss);
 
     const auto same_page = [&](uint32_t pc, uint32_t target) {
         return pc >> page_bits == target >> page_bits && plan.translated.contains(target);
@@ -515,6 +526,34 @@ private:
 };
 }
 
+size_t update_runtime(const fs::path& directory)
+{
+    for (const auto name : {"recompiled.c", "arm9_image.c", "report.json", "meson.build"}) {
+        if (!fs::is_regular_file(fs::symlink_status(directory / name)))
+            throw std::runtime_error("not a generated ntr-recomp project: " + directory.string());
+    }
+
+    // Stage all changes before replacing any source. Renaming also avoids
+    // writing through hard links to files elsewhere in the project.
+    Stage stage(directory);
+    std::vector<fs::path> changed;
+    for (const auto& [name, contents] : runtime_files) {
+        const auto target = directory / name;
+        const auto status = fs::symlink_status(target);
+        if (fs::exists(status)) {
+            if (!fs::is_regular_file(status))
+                throw std::runtime_error("expected a regular runtime file: " + target.string());
+            if (fs::file_size(target) == contents.size() && read_text(target) == contents)
+                continue;
+        }
+        write_file(stage.path() / name, contents);
+        changed.emplace_back(name);
+    }
+    for (const auto& name : changed)
+        fs::rename(stage.path() / name, directory / name);
+    return changed.size();
+}
+
 static void check_strict(const Plan& plan, std::string_view module, bool strict)
 {
     if (strict && !plan.issues.empty()) {
@@ -683,7 +722,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
             check_strict(region_plan, prefix, options.strict);
             const auto filename = prefix + ".c";
             std::ofstream code(overlay_dir / filename);
-            emit_source(code, region.code, region_hooks, region_plan, autoload_options, prefix + "_step");
+            emit_source(code, region.code, region_hooks, region_plan, autoload_options, prefix + "_step", region.bss);
             code.close();
             if (!code)
                 throw std::runtime_error("could not write " + filename);
@@ -696,13 +735,8 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
     }
     progress("Writing project");
     write_file(overlay_dir / "meson.build", overlay_sources + ")\n");
-    write_file(stage.path() / "ntr_runtime.h", assets::runtime_h);
-    write_file(stage.path() / "ntr_runtime.c", assets::runtime_c);
-    write_file(stage.path() / "ntr_arm.c", assets::arm_c);
-    write_file(stage.path() / "ntr_fs.c", assets::fs_c);
-    write_file(stage.path() / "ntr_sound.c", assets::sound_c);
-    write_file(stage.path() / "ntr_main.c", assets::main_c);
-    write_file(stage.path() / "ntr_geometry.cpp", assets::geometry_cpp);
+    for (const auto& [name, contents] : runtime_files)
+        write_file(stage.path() / name, contents);
     write_file(stage.path() / "meson.build", assets::meson);
     write_file(stage.path() / "meson.options", assets::meson_options);
     fs::create_directories(stage.path() / "subprojects");
