@@ -110,6 +110,7 @@ struct Options {
     std::vector<FunctionSymbol> symbols;
     bool strict = false;
     bool legacy_card_backup = false;
+    bool nsmb_autoload_hooks = false;
     uint32_t cartridge_chip_id = 0;
     unsigned sound_shared_work_command = 26;
 };

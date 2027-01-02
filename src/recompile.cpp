@@ -337,7 +337,14 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
         out << "    uint8_t itcm[0x8000] = {0};\n";
     std::set<uint32_t> dtcm_windows;
     for (const auto& region : layout.autoloads) {
-        if (itcm_overlays && region.executable) {
+        if (region.code.base >= ram_base && region.code.base < ram_end) {
+            // Native services (including sound) access these bytes directly through ram.
+            out << std::format("    uint8_t *mem_{0:08x} = ram + (0x{0:08x}u - NTR_RAM_BASE);\n",
+                               region.code.base);
+            if (region.bss)
+                out << std::format("    memset(mem_{:08x} + {}, 0, {});\n",
+                                   region.code.base, region.code.image.size(), region.bss);
+        } else if (itcm_overlays && region.executable) {
             out << std::format("    uint8_t *mem_{:08x} = itcm + {};\n", region.code.base,
                                region.code.base - 0x01ff8000u);
         } else if (region.dtcm_base) {
@@ -546,7 +553,7 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
         const auto directory = options.symbols_path.parent_path();
         read_call_roots(directory / "relocs.txt", rom, call_roots);
         for (const auto& region : layout.autoloads)
-            if (region.executable)
+            if (region.executable && region.code.base < ram_base)
                 read_call_roots(directory / "itcm/relocs.txt", region.code, call_roots);
     }
     if (!options.overlay_symbols.empty())
@@ -648,9 +655,10 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
             autoload_options.roots.push_back(region.code.entry);
             if (layout.irq_entry && valid_pc(region.code, *layout.irq_entry))
                 autoload_options.roots.push_back(*layout.irq_entry);
-            add_call_roots(autoload_options, region.code, call_roots, "itcm");
+            if (region.code.base < ram_base)
+                add_call_roots(autoload_options, region.code, call_roots, "itcm");
             auto autoload_catalog = catalog;
-            if (!options.symbols_path.empty()) {
+            if (region.code.base < ram_base && !options.symbols_path.empty()) {
                 const auto map = options.symbols_path.parent_path() / "itcm" / "symbols.txt";
                 if (fs::is_regular_file(map)) {
                     autoload_options.symbols = read_function_symbols(region.code, map);
@@ -659,7 +667,17 @@ void generate(const Rom& rom, const Hooks& hooks, const std::vector<Overlay>& ov
                 }
             }
             json::array matches;
-            const auto region_hooks = scan(region.code, autoload_catalog, matches);
+            auto region_hooks = scan(region.code, autoload_catalog, matches);
+            if (options.nsmb_autoload_hooks && region.code.base == 0x02043380u) {
+                // Keep cartridge locks, file positions and VRAM banking in guest state.
+                std::erase_if(region_hooks, [](const auto& hook) {
+                    const auto& name = hook.second;
+                    return name.starts_with("CARD_") || name.starts_with("FS_") ||
+                           name.starts_with("GX_") || name.starts_with("GXS_") || name.starts_with("G3X_");
+                });
+                region_hooks.emplace(0x0206ab9cu, "FS_LoadOverlay");
+                region_hooks.emplace(0x0206ab48u, "FS_UnloadOverlay");
+            }
             auto region_plan = discover(region.code, region_hooks, autoload_options, rom, overlays, layout);
             check_strict(region_plan, prefix, options.strict);
             const auto filename = prefix + ".c";

@@ -2,6 +2,12 @@ project('ntr-recompiled-rom', 'c', 'cpp',
     meson_version: '>=1.3.0',
     default_options: ['c_std=gnu11', 'build_target=@BUILD_TARGET@'])
 
+# libntr copies matrix results across consecutive C register variables.
+# GCC otherwise reverses their layout in optimized builds.
+if not meson.is_subproject() and meson.get_compiler('c').get_id() == 'gcc'
+    add_global_arguments('-fno-toplevel-reorder', language: 'c')
+endif
+
 # libntr's build_target option yields to the parent project.
 subproject('libntr')
 libntr = dependency('NitroSDK')
@@ -23,12 +29,16 @@ lifted_dep = declare_dependency(
 )
 meson.override_dependency('ntr-generated', lifted_dep)
 
-# The simulator also writes the hardware channel registers using channel
-# offsets. Give these references separate backing storage on host builds.
-channel_args = []
+# Intercept the simulator's OBJ color lookup and 2-bit texture decoder.
+# Sound channel registers also need separate storage for indexed writes.
+wrap_args = []
+graphics_args = []
 if get_option('build_target') in ['win64', 'linux']
+    wrap_args += ['-Wl,--wrap=_Z15G2SIM_PlotPixelPhhhhjji']
+    wrap_args += ['-Wl,--wrap=_ZN3SIM2G34Util10DecodeTex4EPhPtS2_jjh']
+    graphics_args += ['-DNTR_WRAP_GRAPHICS']
     foreach reg : ['CNT', 'CNT_VOL_16', 'CNT_VOL', 'CNT_PAN', 'TMR']
-        channel_args += ['-Wl,--wrap=s_reg_SND_SOUND0' + reg]
+        wrap_args += ['-Wl,--wrap=s_reg_SND_SOUND0' + reg]
     endforeach
 endif
 
@@ -36,6 +46,7 @@ header = import('fs').copyfile('header.bin')
 executable('ntr-recompiled-rom', 'ntr_main.c', 'ntr_sound.c', 'ntr_geometry.cpp',
     dependencies: lifted_dep,
     link_depends: header,
-    link_args: channel_args,
+    link_args: wrap_args,
+    c_args: graphics_args,
     link_language: 'cpp',
 )

@@ -181,6 +181,83 @@ static void init_firmware_settings(void)
     memcpy(map_memory(0x027ffcf4u, 6), mac, 6);
 }
 
+#ifdef NTR_WRAP_GRAPHICS
+/* DS 4x4 compression uses the same two-bit texel footprint as PLTT4.
+   Its block descriptors are in texture slot 1, not in the texel stream. */
+static uint32_t texture_param;
+extern void __real__ZN3SIM2G34Util10DecodeTex4EPhPtS2_jjh(uint8_t *, uint16_t *, uint8_t *,
+                                                          unsigned, unsigned, uint8_t);
+
+void __wrap__ZN3SIM2G34Util10DecodeTex4EPhPtS2_jjh(uint8_t *tex, uint16_t *palette, uint8_t *out,
+                                                    unsigned width, unsigned height, uint8_t color0)
+{
+    if (((texture_param >> 26) & 7) != GX_TEXFMT_COMP4x4) {
+        __real__ZN3SIM2G34Util10DecodeTex4EPhPtS2_jjh(tex, palette, out, width, height, color0);
+        return;
+    }
+    const unsigned offset = (texture_param & 0xffff) * 8;
+    const uintptr_t descriptors = (uintptr_t)tex - offset + 0x20000 +
+                                  ((offset & 0x40000) >> 2) + ((offset & 0x1ffff) >> 1);
+    if (descriptors < HW_LCDC_VRAM || descriptors + width * height / 8 > HW_LCDC_VRAM_END) {
+        memset(out, 0, width * height * 4);
+        return;
+    }
+    const uint16_t *info = (const uint16_t *)descriptors;
+    for (unsigned y = 0; y < height; y += 4) {
+        for (unsigned x = 0; x < width; x += 4) {
+            const unsigned block = *info++, mode = block >> 14;
+            const uintptr_t base = (uintptr_t)palette + (block & 0x3fff) * 4;
+            uint8_t colors[4][4] = {0};
+            if (base >= HW_LCDC_VRAM && base + 8 <= HW_LCDC_VRAM_END) {
+                uint16_t rgb[4];
+                unsigned count = ntr_texture_block_palette(mode, (const uint16_t *)base, rgb);
+                for (unsigned i = 0; i < count; ++i) {
+                    SIM_u16ToRGB(rgb[i], &colors[i][0], &colors[i][1], &colors[i][2]);
+                    colors[i][3] = 255;
+                }
+            }
+            for (unsigned row = 0; row < 4; ++row) {
+                unsigned indices = *tex++;
+                for (unsigned col = 0; col < 4; ++col, indices >>= 2)
+                    memcpy(out + ((y + row) * width + x + col) * 4, colors[indices & 3], 4);
+            }
+        }
+    }
+}
+
+/* libntr retains the extended palette slot in OBJLine, but its compositor
+   masks the pixel to eight bits before looking up a standard color. Resolve
+   the full index for OBJ pixels only, leaving windows and backgrounds alone. */
+extern uint32_t OBJLine[2][256];
+extern uint8_t oam0Tex[], oam1Tex[], oam2Tex[], oam3Tex[];
+extern uint8_t oam0sTex[], oam1sTex[], oam2sTex[], oam3sTex[];
+extern void __real__Z15G2SIM_PlotPixelPhhhhjji(uint8_t *, uint8_t, uint8_t, uint8_t,
+                                             unsigned, unsigned, int);
+
+void __wrap__Z15G2SIM_PlotPixelPhhhhjji(uint8_t *buf, uint8_t r, uint8_t g, uint8_t b,
+                                       unsigned x, unsigned y, int sub)
+{
+    const uint8_t *bank = NULL;
+    if (buf == oam0Tex || buf == oam1Tex || buf == oam2Tex || buf == oam3Tex) {
+        if ((s_reg_GX_VRAMCNT_F & 0x87) == 0x85)
+            bank = (const uint8_t *)HW_LCDC_VRAM_F;
+        else if ((s_reg_GX_VRAMCNT_G & 0x87) == 0x85)
+            bank = (const uint8_t *)HW_LCDC_VRAM_G;
+    } else if ((buf == oam0sTex || buf == oam1sTex || buf == oam2sTex || buf == oam3sTex) &&
+               (s_reg_GX_VRAMCNT_I & 0x83) == 0x83) {
+        bank = (const uint8_t *)HW_LCDC_VRAM_I;
+    }
+    if (bank && x < 256) {
+        const uint32_t pixel = OBJLine[sub != 0][x];
+        if (!(pixel & 0x40001000u)) {
+            const uint8_t *color = bank + 2 * (pixel & 0xfff);
+            SIM_u16ToRGB(color[0] | (color[1] << 8), &r, &g, &b);
+        }
+    }
+    __real__Z15G2SIM_PlotPixelPhhhhjji(buf, r, g, b, x, y, sub);
+}
+#endif
+
 static const uint8_t *single_extended_obj_palette(uint32_t display, const uint8_t *oam,
                                                   size_t size, const uint8_t *bank)
 {
@@ -258,7 +335,22 @@ static void wait_interrupt(unsigned clear, uint32_t mask)
         memcpy(bg_saved, bank_e, sizeof(bg_saved));
         memcpy(bank_e, colors, sizeof(colors));
     }
+    /* libntr indexes affine extended palettes by absolute BG number even
+       when bank G only contains slots 2 and 3. Present a full slot range
+       for those layers without changing the guest's bank mapping. */
+    uint8_t saved_slots[0x4000];
+    const int bank_g = s_SIM_GXBgExtPltt == GX_VRAM_BGEXTPLTT_23_G &&
+                       (s_reg_GX_DISPCNT & (1u << 30)) && (s_reg_GX_DISPCNT & 7) >= 3;
+    if (bank_g) {
+        memcpy(saved_slots, bank_e + 0x4000, sizeof(saved_slots));
+        memcpy(bank_e + 0x4000, (const void *)HW_LCDC_VRAM_G, sizeof(saved_slots));
+        s_SIM_GXBgExtPltt = GX_VRAM_BGEXTPLTT_0123_E;
+    }
     OS_WaitIrq(clear != 0, mask);
+    if (bank_g) {
+        memcpy(bank_e + 0x4000, saved_slots, sizeof(saved_slots));
+        s_SIM_GXBgExtPltt = GX_VRAM_BGEXTPLTT_23_G;
+    }
     if (use_bg)
         memcpy(bank_e, bg_saved, sizeof(bg_saved));
     if (main_palette)
@@ -291,6 +383,22 @@ static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
 {
     SIM_G3_IRMsg_t command = {0};
     switch (op) {
+#ifdef NTR_WRAP_GRAPHICS
+    case G3OP_TEXIMAGE_PARAM:
+        // Flush the previous draw with its original texture format still active.
+        command.type = DRAW_CMD_G3_TEXIMAGEPARAM;
+        command.data.numU32 = p[0];
+        if (((p[0] >> 26) & 7) == GX_TEXFMT_COMP4x4)
+            command.data.numU32 = (p[0] & ~(7u << 26)) | (GX_TEXFMT_PLTT4 << 26);
+        SIM_HandleG3Command(&command);
+        texture_param = p[0];
+        return;
+    case G3OP_TEXPLTT_BASE:
+        command.type = DRAW_CMD_G3_TEXPLTTBASE;
+        // PLTT4 addresses use 8-byte units. COMP4x4 uses 16-byte units.
+        command.data.numU32 = p[0] << (((texture_param >> 26) & 7) == GX_TEXFMT_COMP4x4);
+        break;
+#endif
     case G3OP_BEGIN:
         if (p[0] == GX_BEGIN_TRIANGLES || p[0] == GX_BEGIN_TRIANGLE_STRIP)
             ntr_begin_triangles();
@@ -305,12 +413,18 @@ static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
     case G3OP_VTX_XY:
         G3_VtxXY((int16_t)p[0], (int16_t)(p[0] >> 16));
         return;
+    /* The simulator fills in the omitted coordinate from the last vertex.
+       Its XZ and YZ commands expect unpacked xyz fields. */
     case G3OP_VTX_XZ:
-        G3_VtxXZ((int16_t)p[0], (int16_t)(p[0] >> 16));
-        return;
+        command.type = DRAW_CMD_G3_VTXXZ;
+        command.data.xyz.x = (int16_t)p[0];
+        command.data.xyz.z = (int16_t)(p[0] >> 16);
+        break;
     case G3OP_VTX_YZ:
-        G3_VtxYZ((int16_t)p[0], (int16_t)(p[0] >> 16));
-        return;
+        command.type = DRAW_CMD_G3_VTXYZ;
+        command.data.xyz.y = (int16_t)p[0];
+        command.data.xyz.z = (int16_t)(p[0] >> 16);
+        break;
     case G3OP_BOX_TEST:
         command.type = DRAW_CMD_G3_BOXTEST;
         command.data.boxtest = (boxtest_s_t){

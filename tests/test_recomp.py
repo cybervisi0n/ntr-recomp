@@ -421,6 +421,18 @@ meson.override_dependency('NitroSDK', declare_dependency())
         command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
         self.run_native(output, "return x;", 42)
 
+    def test_main_ram_autoload_is_visible_to_native_hooks(self):
+        hook = words(0xe3a0004d, 0xe12fff1e)
+        make_catalog(self.catalog, {"symbol": "FX_AcosIdx", "mode": "arm", "pattern": hook.hex(" ")})
+        start = RAM_BASE + 0x60
+        first, last = start + 4, start + 16
+        params = words(first, last, start, last, last, 0, 0x03007532, 0xdec00621, 0x2106c0de)
+        image = (hook.ljust(0x20, b"\0") + params).ljust(0x60, b"\0")
+        make_rom(self.rom, image + words(55, RAM_BASE + 0x1000, 4, 4))
+        output = self.directory / "native"
+        command(self.rom, "--catalog", self.catalog, "-o", output, "--strict")
+        self.run_native(output, "(void)x; return ram[0x1000];", 55)
+
     def test_initializes_autoload_data_and_calls_itcm(self):
         itcm, dtcm = 0x01ff8000, 0x027c0000
         branch = 0xea000000 | (((itcm - RAM_BASE - 8) // 4) & 0xffffff)
@@ -620,6 +632,14 @@ static uint8_t vram[0x80000], bank[0x8000];
 
 int main(void)
 {
+    const uint16_t palette[] = {31, 31 << 10, 42, 43};
+    uint16_t block[4];
+    assert(ntr_texture_block_palette(0, palette, block) == 3 && block[2] == 42);
+    assert(ntr_texture_block_palette(1, palette, block) == 3 && block[2] == (15 | (15 << 10)));
+    assert(ntr_texture_block_palette(2, palette, block) == 4 && block[3] == 43);
+    assert(ntr_texture_block_palette(3, palette, block) == 4);
+    assert(block[2] == (19 | (11 << 10)) && block[3] == (11 | (19 << 10)));
+
     /* 3D BG0, text BG1 and BG3. BG1 uses the second screen block of a wide map. */
     const uint32_t display = 0x40000b08;
     uint16_t control[4] = {0x80, 0x5084, 0, 0x1280};

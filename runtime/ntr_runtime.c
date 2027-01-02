@@ -485,6 +485,29 @@ static void write_little(volatile uint8_t *bytes, unsigned width, uint64_t value
         bytes[i] = (uint8_t)(value >> (i * 8));
 }
 
+/* Return the number of opaque entries in a DS compressed 4x4 block.
+   Modes 1 and 3 interpolate RGB555 components independently. */
+unsigned ntr_texture_block_palette(unsigned mode, const uint16_t *palette, uint16_t colors[4])
+{
+    const unsigned count = mode < 2 ? 3 : 4;
+    if (!(mode & 1)) {
+        memcpy(colors, palette, count * sizeof(*colors));
+        return count;
+    }
+    colors[0] = palette[0];
+    colors[1] = palette[1];
+    for (unsigned i = 2; i < count; ++i) {
+        const unsigned weight = mode == 1 ? 4 : (i == 2 ? 5 : 3);
+        colors[i] = 0;
+        for (unsigned shift = 0; shift < 15; shift += 5) {
+            const unsigned a = (palette[0] >> shift) & 31;
+            const unsigned b = (palette[1] >> shift) & 31;
+            colors[i] |= ((a * weight + b * (8 - weight)) >> 3) << shift;
+        }
+    }
+    return count;
+}
+
 /* The host uses one palette for all main-engine 8bpp text backgrounds.
    Combine their extended palettes only when every used index has one color. */
 unsigned ntr_text_bg_palette(uint32_t display, const uint16_t control[4], const uint8_t *vram,

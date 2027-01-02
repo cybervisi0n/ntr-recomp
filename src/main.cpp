@@ -175,7 +175,7 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         options.sound_shared_work_command = 29;
     if (!options.entry)
         options.entry = application_entry;
-    const auto layout = recompile ? read_layout(rom) : Arm9Layout{};
+    auto layout = recompile ? read_layout(rom) : Arm9Layout{};
     if (!explicit_catalog) {
         catalog = read_catalog(yoshi_ayie ? assets::yoshi_catalog : assets::catalog);
         append(catalog, read_catalog(assets::normalized_catalog));
@@ -284,6 +284,18 @@ void process_rom(int argc, char** argv, int start, bool recompile)
             hooks.try_emplace(0x020d2040u, "FS_UnloadOverlay");
         }
         options.legacy_card_backup = true;
+    }
+    if (rom.game_code == "A2DE" && sdk_version == 0x03007532u && rom.entry == 0x02000800u &&
+        application_entry == 0x02003000u && options.entry == application_entry) {
+        // This build puts SDK code in a main RAM autoload as well as ITCM.
+        for (auto& region : layout.autoloads)
+            if (region.code.base == 0x02043380u && region.code.image.size() == 0x42500u)
+                region.executable = true;
+        options.startup_calls = {0x0207e528u, 0x02004c24u, 0x0207fca4u};
+        options.cartridge_chip_id = 0x00001fc2u;
+        options.legacy_card_backup = true;
+        options.sound_shared_work_command = 29;
+        options.nsmb_autoload_hooks = !explicit_catalog;
     }
     if (kirby_ykwe && options.entry == application_entry) {
         // crt0 configures CP15 and runs the static constructors before NitroMain.
