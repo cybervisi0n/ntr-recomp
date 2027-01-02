@@ -247,6 +247,8 @@ void process_rom(int argc, char** argv, int start, bool recompile)
         options.legacy_card_backup = true;
     }
     if (rom.game_code == "IPKE" && application_entry == 0x02000ca5u && options.entry == application_entry) {
+        // The Continue menu checks the ARM7 wireless VRAM service before fading in.
+        options.offline_wireless = true;
         options.cartridge_chip_id = 0x00007fc2u; // 128 MiB HeartGold cartridge.
         options.legacy_card_backup = true;
         if (!explicit_catalog) {

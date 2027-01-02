@@ -91,7 +91,7 @@ enum {
     PXI_SYNC = 0x04000180, PXI_FIFO_CONTROL = 0x04000184, PXI_FIFO_SEND = 0x04000188,
     PXI_FIFO_RECV = 0x04100000, PXI_NVRAM_TAG = 4, PXI_RTC_TAG = 5,
     PXI_TOUCH_TAG = 6, PXI_SOUND_TAG = 7, PXI_POWER_TAG = 8,
-    PXI_MIC_TAG = 9, PXI_CARD_BACKUP_TAG = 11, PXI_WVR_TAG = 15, PXI_FLAG = 1 << 5,
+    PXI_MIC_TAG = 9, PXI_WM_TAG = 10, PXI_CARD_BACKUP_TAG = 11, PXI_WVR_TAG = 15, PXI_FLAG = 1 << 5,
     PXI_PACKET_START = 0x02000000, PXI_PACKET_END = 0x01000000,
     TOUCH_AUTO_ON = 1, TOUCH_AUTO_OFF = 2, TOUCH_AUTO_SAMPLE = 16, TOUCH_MAX_FREQUENCY = 16,
     SND_COMMAND_SIZE = 24, SND_COMMAND_COUNT = 256
@@ -193,6 +193,12 @@ void ntr_wait_irq(NtrState *s, unsigned clear, uint32_t mask)
             s->irq_pending |= IRQ_VBLANK;
         /* All samples in this frame use the stylus position captured by the host. */
         if (s->pxi) {
+            // Complete at most one offline scan per frame. The menu starts
+            // another scan from the callback, so synchronous replies spin.
+            if (s->pxi->wm_scan && !s->pxi->wm_reply) {
+                s->pxi->wm_reply = s->pxi->wm_scan;
+                s->pxi->wm_scan = 0;
+            }
             s->pxi->touch_samples_pending = s->pxi->touch_frequency;
             if (s->pxi->sound_work && s->pxi->sound_commands)
                 s->pxi->sound_commands(s, 0);
@@ -977,6 +983,48 @@ static unsigned nvram_transfer(NtrState *s)
     return 0;
 }
 
+/* NitroSDK wireless manager messages point to shared request buffers.
+   Support local menu discovery with no peers and no network traffic. */
+static void offline_wireless_request(NtrState *s, uint32_t message)
+{
+    enum { INITIALIZE = 0, RESET = 1, END = 2, START_SCAN = 10, END_SCAN = 11 };
+    enum { READY = 0, IDLE = 2, SCAN = 5, PARENT_NOT_FOUND = 4 };
+    NtrPxi *pxi = s->pxi;
+    const uint32_t buffer = message >> 6;
+    if (buffer < NTR_RAM_BASE || buffer > NTR_RAM_END - 20 || (buffer & 3))
+        return;
+    const unsigned api = ntr_load(s, buffer, 2, 0);
+    if (api == INITIALIZE) {
+        const uint32_t status = ntr_load(s, buffer + 8, 4, 0);
+        if (status < NTR_RAM_BASE || status > NTR_RAM_END - 2 || (status & 1))
+            return;
+        pxi->wm_status = status;
+        ntr_store(s, 0x027ffcfau, 2, 0x7ff); // Channels 1 through 11.
+    }
+    unsigned result = 0;
+    if (!pxi->wm_status) {
+        result = 3; // Illegal state.
+    } else if (api == START_SCAN) {
+        const unsigned channel = ntr_load(s, buffer + 2, 2, 0);
+        ntr_store(s, pxi->wm_status, 2, SCAN);
+        ntr_store(s, buffer + 2, 2, 0);
+        ntr_store(s, buffer + 4, 4, 0);
+        ntr_store(s, buffer + 8, 2, PARENT_NOT_FOUND);
+        ntr_store(s, buffer + 16, 2, channel);
+        pxi->wm_scan = message;
+        return;
+    } else if (api == INITIALIZE || api == RESET || api == END_SCAN || api == END) {
+        pxi->wm_scan = 0;
+        ntr_store(s, pxi->wm_status, 2, api == END ? READY : IDLE);
+        if (api == END)
+            pxi->wm_status = 0;
+    } else {
+        result = 4; // Wireless disabled.
+    }
+    ntr_store(s, buffer + 2, 2, result);
+    pxi->wm_reply = message;
+}
+
 static void pxi_send(NtrState *s, uint32_t message)
 {
     if (!(s->pxi->fifo_control & 0x8000))
@@ -990,6 +1038,10 @@ static void pxi_send(NtrState *s, uint32_t message)
     if (message & PXI_FLAG) {
         if (tag == PXI_CARD_BACKUP_TAG && s->pxi->card_backup)
             card_backup_request(s, data);
+        return;
+    }
+    if (tag == PXI_WM_TAG) {
+        offline_wireless_request(s, message);
         return;
     }
     /* Acknowledge wireless VRAM startup and shutdown. The ARM9 manages
@@ -1117,7 +1169,7 @@ static void pxi_send(NtrState *s, uint32_t message)
 
 static bool pxi_has_input(const NtrPxi *pxi)
 {
-    return pxi->reply || pxi->touch_samples_pending;
+    return pxi->reply || pxi->wm_reply || pxi->touch_samples_pending;
 }
 
 static void cartridge_read(NtrState *s, uint32_t offset, uint8_t *dest, uint32_t size);
@@ -1219,6 +1271,10 @@ uint32_t ntr_load(NtrState *s, uint32_t addr, unsigned width, unsigned signed_lo
     } else if (s->pxi && aligned == PXI_FIFO_RECV && width == 4) {
         value = s->pxi->reply;
         s->pxi->reply = 0;
+        if (!value && s->pxi->wm_reply) {
+            value = s->pxi->wm_reply;
+            s->pxi->wm_reply = 0;
+        }
         if (!value && s->pxi->touch_samples_pending) {
             --s->pxi->touch_samples_pending;
             value = (TOUCH_AUTO_SAMPLE << 14) | PXI_TOUCH_TAG;

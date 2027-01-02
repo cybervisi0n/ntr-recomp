@@ -111,6 +111,7 @@ struct Options {
     bool strict = false;
     bool legacy_card_backup = false;
     bool wireless_vram = false;
+    bool offline_wireless = false;
     bool nsmb_autoload_hooks = false;
     uint32_t cartridge_chip_id = 0;
     unsigned sound_shared_work_command = 26;

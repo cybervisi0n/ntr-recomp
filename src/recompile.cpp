@@ -405,7 +405,7 @@ void emit_entry(std::ostream& out, const Rom& rom, const std::vector<Overlay>& o
            "        if (wait_interrupt && map_memory(0x027fff8cu, 4)) {\n"
            "            state.pxi = &pxi;\n"
            "            ntr_store(&state, 0x027fff8cu, 4, "
-        << (options.wireless_vram ? "0xb3e0u" : "0x33e0u") << ");\n";
+        << (options.offline_wireless ? "0xb7e0u" : options.wireless_vram ? "0xb3e0u" : "0x33e0u") << ");\n";
     if (options.legacy_card_backup)
         out << "            ntr_init_legacy_card(&state, &card_backup);\n";
     if (options.cartridge_chip_id)

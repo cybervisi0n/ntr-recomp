@@ -837,6 +837,58 @@ int main(void)
                         "-o", binary], check=True)
         subprocess.run([binary], check=True, timeout=10)
 
+    def test_offline_wireless_menu(self):
+        make_rom(self.rom, words(0xe12fff1e))
+        output = self.directory / "native"
+        command(self.rom, "-o", output, "--strict")
+        harness = self.directory / "wireless.c"
+        harness.write_text(r"""
+#include "ntr_runtime.h"
+#include <assert.h>
+
+static void wait_interrupt(unsigned clear, uint32_t mask)
+{
+    (void)clear;
+    assert(mask == 1);
+}
+
+int main(void)
+{
+    static uint8_t ram[NTR_RAM_SIZE], work[4096];
+    const NtrRegion region = {0x027ff000, sizeof(work), work, NULL};
+    NtrPxi pxi = {0};
+    NtrState s = {.pxi = &pxi, .ram = ram, .regions = &region, .region_count = 1,
+                  .wait_interrupt = wait_interrupt};
+    const uint32_t buf = NTR_RAM_BASE, status = buf + 256;
+    const uint32_t send = 0x04000188, recv = 0x04100000, msg = (buf << 6) | 10;
+    ntr_store(&s, 0x04000184, 2, 0x8400);
+    ntr_store(&s, buf + 8, 4, status);
+    ntr_store(&s, send, 4, msg);
+    assert(ntr_load(&s, recv, 4, 0) == msg);
+    assert(ntr_load(&s, status, 2, 0) == 2);
+    assert(ntr_load(&s, 0x027ffcfa, 2, 0) == 0x7ff);
+    ntr_store(&s, buf, 4, (6 << 16) | 10);
+    ntr_store(&s, send, 4, msg);
+    assert(ntr_load(&s, recv, 4, 0) == 0);
+    ntr_wait_irq(&s, 0, 1);
+    assert(ntr_load(&s, recv, 4, 0) == msg);
+    assert(ntr_load(&s, buf + 8, 2, 0) == 4);
+    assert(ntr_load(&s, buf + 16, 2, 0) == 6);
+    for (unsigned api = 1; api <= 2; ++api) {
+        ntr_store(&s, buf, 4, api);
+        ntr_store(&s, send, 4, msg);
+        assert(ntr_load(&s, recv, 4, 0) == msg);
+        assert(ntr_load(&s, status, 2, 0) == (api == 1 ? 2u : 0u));
+    }
+    return 0;
+}
+""")
+        binary = self.directory / ("wireless.exe" if os.name == "nt" else "wireless")
+        subprocess.run([*CC, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        "-I", output, harness, output / "ntr_runtime.c", output / "ntr_arm.c",
+                        "-o", binary], check=True)
+        subprocess.run([binary], check=True, timeout=10)
+
     def test_firmware_settings_fifo(self):
         make_rom(self.rom, words(0xe12fff1e))
         output = self.directory / "native"

@@ -92,6 +92,7 @@ typedef struct {
     uint16_t sync;
     unsigned peer_sync;
     uint32_t reply;
+    uint32_t wm_status, wm_scan, wm_reply;
     unsigned touch_request;
     unsigned touch_frequency;
     unsigned touch_samples_pending;
