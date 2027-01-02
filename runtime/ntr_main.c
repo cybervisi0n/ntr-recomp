@@ -381,7 +381,18 @@ void ntr_begin_triangles(void);
 
 static void geometry_command(unsigned op, const uint32_t *p, unsigned words)
 {
+    static unsigned matrix_mode = GX_MTXMODE_PROJECTION;
     SIM_G3_IRMsg_t command = {0};
+    if (op == G3OP_MTX_MODE)
+        matrix_mode = p[0] & 3;
+    if (op == G3OP_MTX_STORE || op == G3OP_MTX_RESTORE) {
+        // Only the position/vector stack has addressable slots.
+        command.type = op == G3OP_MTX_STORE ? DRAW_CMD_G3_STOREMTX : DRAW_CMD_G3_RESTOREMTX;
+        command.data.numU8 = matrix_mode == GX_MTXMODE_PROJECTION ||
+                             matrix_mode == GX_MTXMODE_TEXTURE ? 0 : p[0] & 31;
+        SIM_HandleG3Command(&command);
+        return;
+    }
     switch (op) {
 #ifdef NTR_WRAP_GRAPHICS
     case G3OP_TEXIMAGE_PARAM:

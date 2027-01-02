@@ -1155,9 +1155,15 @@ static void cartridge_begin(NtrState *s)
     }
     write_little(control_reg, 4, cart->block_size ? control | busy | CARD_READY
                                                 : control & ~(busy | CARD_READY));
-    if (cart->block_size && s->dma)
+    /* Each word becoming ready triggers another card DMA request. NitroSDK
+       programs a repeating one-word transfer even for a 512-byte block. */
+    while (s->dma && cart->block_pos < cart->block_size) {
+        const uint32_t before = cart->block_pos;
         for (unsigned channel = 0; channel < DMA_CHANNEL_COUNT; ++channel)
             run_dma(s, channel, 5);
+        if (cart->block_pos == before)
+            break; /* No DMA consumer. Leave the data ready for CPU reads. */
+    }
 }
 
 static uint32_t cartridge_data(NtrState *s)

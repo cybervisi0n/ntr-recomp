@@ -578,7 +578,7 @@ int main(void)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cartridge read extends past end of image", result.stderr)
 
-    def test_card_data_command_mirrors_low_addresses(self):
+    def test_card_data_command_mirrors_low_addresses_and_repeats_dma(self):
         make_rom(self.rom, words(0xe12fff1e))
         with self.rom.open("r+b") as rom:
             rom.seek(0x1004)
@@ -606,7 +606,7 @@ static uint32_t read_word(NtrState *s, uint32_t offset)
 int main(int argc, char **argv)
 {
     assert(argc == 2);
-    uint8_t ram[4];
+    uint8_t ram[512];
     NtrCartridge cart = {.path = argv[1], .chip_id = 1};
     NtrState s = {.ram = ram, .cartridge = &cart};
     assert(read_word(&s, 0) == 22);
@@ -616,6 +616,20 @@ int main(int argc, char **argv)
     assert(read_word(&s, 0x8200) == 55);
     ntr_card_read(&s, 0x1004, NTR_RAM_BASE, 4);
     assert(ntr_load(&s, NTR_RAM_BASE, 4, 0) == 11);
+    /* Repeat one fixed-source word per card request on DMA channel 1. */
+    NtrDma dma = {0};
+    s.dma = &dma;
+    assert(read_word(&s, 0x8000) == 22);
+    ntr_store(&s, 0x040000bc, 4, 0x04100010);
+    ntr_store(&s, 0x040000c0, 4, NTR_RAM_BASE);
+    ntr_store(&s, 0x040000c4, 4, 0xaf000001u);
+    ntr_store(&s, 0x040001a0, 2, 0xc000);
+    ntr_store(&s, 0x040001a4, 4, 0x81000000u);
+    assert(ntr_load(&s, NTR_RAM_BASE, 4, 0) == 22);
+    assert(ntr_load(&s, NTR_RAM_BASE + 4, 4, 0) == 33);
+    assert(ntr_load(&s, NTR_RAM_BASE + 508, 4, 0) == 44);
+    assert(!(ntr_load(&s, 0x040001a4, 4, 0) & 0x80800000u));
+    assert(s.irq_pending & (1u << 19));
     fclose(cart.stream);
     return 0;
 }
